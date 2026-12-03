@@ -17,7 +17,6 @@ fedora_packages=(
     kvantum
     rEFInd
     rEFInd-tools
-    solaar
 )
 
 dnf5 install -y "${fedora_packages[@]}"
