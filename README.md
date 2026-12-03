@@ -43,7 +43,7 @@ Alongside the Bazzite Deck base, this image adds the following tools and customi
 | Compute | Ramalama and ROCm HIP, OpenCL, and diagnostic tools |
 | Remote access and backups | Waypipe, Mosh, rclone, restic, and Nmap |
 | Game and desktop streaming | web console, and scripting runner |
-| Hardware | Solaar, and Arctis Sound Manager |
+| Hardware | Arctis Sound Manager |
 | Desktop and media | Kvantum, rounded KWin corners, mpv, CDEmu/gCDEmu, and Tesseract OCR with English and Spanish language data |
 | Storage and sync | MEGAsync, Dolphin integration for MEGAsync, and BTFS |
 | Boot and authentication | rEFInd tools and rEFInd_GUI, sbctl, Google Authenticator PAM support, and a PC speaker startup chime |
