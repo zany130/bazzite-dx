@@ -15,12 +15,9 @@ fedora_packages=(
     bsdtar
     google-authenticator
     kvantum
-    python3-pygame
     rEFInd
     rEFInd-tools
     solaar
-    tesseract
-    mosh
 )
 
 dnf5 install -y "${fedora_packages[@]}"
