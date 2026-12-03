@@ -15,6 +15,11 @@
       "mode": "notify-only"
     },
     {
+      "local": "build_files/stages/03-dx-packages.sh",
+      "upstream": "build_files/bazzite-dx/01-install-packages.sh",
+      "base_sha": "67b3e03d7c2b29ca4557f99dd2fec6a6874df413"
+    },
+    {
       "repo": "ublue-os/bazzite",
       "branch": "main",
       "local": "system_files/etc/skel/.config/Code/User/settings.json",

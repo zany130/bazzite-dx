@@ -1,5 +1,6 @@
-"""Validate sourced stage ownership and repository scoping."""
+"""Validate build-stage ownership, ordering, and repository scoping."""
 
+import json
 import re
 import subprocess
 import unittest
@@ -10,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD_DIR = ROOT / "build_files"
 BUILD = BUILD_DIR / "build.sh"
 CONTAINERFILE = ROOT / "Containerfile"
+UPSTREAM_SYNC = ROOT / ".github" / "upstream-sync.json"
+UPSTREAM_SYNC_WORKFLOW = ROOT / ".github" / "workflows" / "upstream-sync.yml"
 
 SOURCE_ORDER = [
     "lib/common.sh",
@@ -35,35 +38,6 @@ BASE_PACKAGES = [
     "rEFInd-tools",
 ]
 
-DX_GROUPS = {
-    "dx_debug_packages": [
-        "android-tools",
-        "bcc",
-        "bpftop",
-        "bpftrace",
-        "ccache",
-        "nicstat",
-        "numactl",
-        "sysprof",
-        "tiptop",
-    ],
-    "dx_editor_packages": [
-        "flatpak-builder",
-        "git-subtree",
-        "ramalama",
-    ],
-    "dx_container_packages": ["podman-machine", "podman-tui"],
-    "dx_virtualization_packages": [
-        "guestfs-tools",
-        "libvirt",
-        "qemu",
-        "qemu-kvm",
-        "virt-manager",
-    ],
-    "dx_remote_packages": ["rclone", "restic", "waypipe", "zsh"],
-    "dx_acceleration_packages": ["rocm-hip"],
-}
-
 
 def read(relative):
     return (BUILD_DIR / relative).read_text()
@@ -77,18 +51,42 @@ def bash_array(text, name):
 
 
 class BuildLayoutTest(unittest.TestCase):
-    def test_build_sh_sources_stages_in_order(self):
-        sourced = re.findall(r'source "\$\{BUILD_ROOT\}/([^"]+)"', BUILD.read_text())
-        self.assertEqual(sourced, SOURCE_ORDER)
+    def test_build_sh_runs_stages_in_order(self):
+        operations = re.findall(
+            r'^(?:source|bash) "\$\{BUILD_ROOT\}/([^"]+)"',
+            BUILD.read_text(),
+            re.M,
+        )
+        self.assertEqual(operations, SOURCE_ORDER)
         executable = "\n".join(
             line
             for line in BUILD.read_text().splitlines()
             if line.strip() and not line.strip().startswith("#")
         )
         self.assertNotIn("/ctx/stages", executable)
-        self.assertNotRegex(executable, r"\bbash\b")
+        self.assertIn('bash "${BUILD_ROOT}/stages/03-dx-packages.sh"', executable)
+        self.assertEqual(len(re.findall(r"^bash ", executable, re.M)), 1)
         self.assertIn("/ctx/build.sh", CONTAINERFILE.read_text())
         self.assertNotIn("/ctx/stages", CONTAINERFILE.read_text())
+
+    def test_dx_package_stage_is_in_upstream_sync(self):
+        config = json.loads(UPSTREAM_SYNC.read_text())
+        entries = [
+            entry
+            for entry in config["files"]
+            if entry["local"] == "build_files/stages/03-dx-packages.sh"
+        ]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(
+            entries[0]["upstream"],
+            "build_files/bazzite-dx/01-install-packages.sh",
+        )
+        self.assertRegex(entries[0]["base_sha"], r"^[a-f0-9]{40}$")
+        self.assertIn(
+            "git add -A .github/upstream-sync.json system_files "
+            "build_files/stages/03-dx-packages.sh",
+            UPSTREAM_SYNC_WORKFLOW.read_text(),
+        )
 
     def test_renovate_pins_stay_adjacent_in_build_sh(self):
         text = BUILD.read_text()
@@ -126,37 +124,54 @@ class BuildLayoutTest(unittest.TestCase):
     def test_package_groups_and_transaction_scopes(self):
         self.assertEqual(bash_array(read("stages/02-fedora-packages.sh"), "fedora_packages"), BASE_PACKAGES)
         dx = read("stages/03-dx-packages.sh")
-        for name, packages in DX_GROUPS.items():
-            self.assertEqual(bash_array(dx, name), packages, name)
+        dx_package_lines = {
+            line.strip().rstrip("\\").strip() for line in dx.splitlines()
+        }
+        for package in (
+            "android-tools",
+            "bcc",
+            "bpftop",
+            "bpftrace",
+            "ccache",
+            "flatpak-builder",
+            "git-subtree",
+            "google-noto-sans-fonts",
+            "nicstat",
+            "numactl",
+            "podman-machine",
+            "podman-tui",
+            "python3-ramalama",
+            "restic",
+            "rclone",
+            "sysprof",
+            "tiptop",
+            "usbmuxd",
+            "waypipe",
+            "zsh",
+            "qemu",
+            "libvirt",
+            "qemu-kvm",
+            "virt-manager",
+            "edk2-ovmf",
+            "guestfs-tools",
+            "containerd.io",
+            "docker-buildx-plugin",
+            "docker-ce",
+            "docker-ce-cli",
+            "docker-compose-plugin",
+        ):
+            self.assertIn(package, dx_package_lines)
+        self.assertIn("dnf5 remove -y mesa-libOpenCL", dx)
+        self.assertIn("dnf5 --setopt=install_weak_deps=False install -y", dx)
         self.assertIn(
-            'dnf5 install -y \\\n'
-            '    "${dx_debug_packages[@]}" \\\n'
-            '    "${dx_editor_packages[@]}" \\\n'
-            '    "${dx_container_packages[@]}" \\\n'
-            '    "${dx_virtualization_packages[@]}" \\\n'
-            '    "${dx_remote_packages[@]}" \\\n'
-            '    "${dx_acceleration_packages[@]}"',
+            'dnf5 install --enable-repo="copr:copr.fedorainfracloud.org:ublue-os:packages" -y',
             dx,
         )
-        self.assertIn(
-            "dnf5 --refresh --enable-repo=docker-ce-stable install -y \\\n"
-            '    "${docker_packages[@]}"',
-            dx,
-        )
-        self.assertLess(
-            dx.index("dnf5 --refresh --enable-repo=docker-ce-stable install -y"),
-            dx.index('"${dx_debug_packages[@]}"'),
-        )
-        self.assertEqual(
-            bash_array(dx, "docker_packages"),
-            [
-                "containerd.io",
-                "docker-buildx-plugin",
-                "docker-ce",
-                "docker-ce-cli",
-                "docker-compose-plugin",
-            ],
-        )
+        self.assertIn('dnf5 install --enable-repo="vscode-yum" -y code', dx)
+        self.assertIn('dnf5 install --enable-repo="docker-ce-stable" -y', dx)
+        self.assertNotIn("dnf5 config-manager addrepo --from-repofile=\"https://download.docker.com/", dx)
+        self.assertLess(dx.index("dnf5 install -y"), dx.index("dnf5 remove -y"))
+        self.assertLess(dx.index("dnf5 remove -y"), dx.index("install_weak_deps=False"))
         self.assertNotIn("cockpit-machines", dx)
         third = read("stages/04-third-party-packages.sh")
         self.assertNotIn("docker-ce", third)
@@ -229,21 +244,14 @@ class BuildLayoutTest(unittest.TestCase):
         )
         dx = read("stages/03-dx-packages.sh")
         self.assertIsNone(re.search(r"^[A-Za-z_][A-Za-z0-9_]*\(\)", dx, re.M))
+        self.assertIn('bash "${BUILD_ROOT}/stages/03-dx-packages.sh"', BUILD.read_text())
         later = "\n".join(
             read(name)
             for name in SOURCE_ORDER
             if name.startswith("stages/") and name.split("/")[1] > "03-dx-packages.sh"
         )
-        for owned in (
-            "docker_packages",
-            "dx_debug_packages",
-            "dx_editor_packages",
-            "dx_container_packages",
-            "dx_virtualization_packages",
-            "dx_remote_packages",
-            "dx_acceleration_packages",
-        ):
-            self.assertNotIn(owned, later, owned)
+        self.assertNotIn("${docker_packages[@]}", later)
+        self.assertNotIn("${dx_", later)
         services = read("stages/08-services.sh")
         self.assertIn("docker.socket          requires docker-ce from Stage 03", services)
         self.assertIn("virt*.socket           requires libvirt from Stage 03", services)
