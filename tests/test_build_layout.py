@@ -172,6 +172,7 @@ class BuildLayoutTest(unittest.TestCase):
         )
         self.assertIn('dnf5 install --enable-repo="vscode-yum" -y code', dx)
         self.assertIn('dnf5 install --enable-repo="docker-ce-stable" -y', dx)
+        self.assertNotIn("dnf5 config-manager addrepo --from-repofile=\"https://download.docker.com/", dx)
         self.assertLess(dx.index("dnf5 install -y"), dx.index("dnf5 remove -y"))
         self.assertLess(dx.index("dnf5 remove -y"), dx.index("install_weak_deps=False"))
         self.assertNotIn("cockpit-machines", dx)
