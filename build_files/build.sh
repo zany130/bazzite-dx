@@ -4,12 +4,12 @@
 # shellcheck disable=SC2034,SC1091
 
 # Image build entry point. The Containerfile runs this once.
-# Stages are sourced so shell state, including rpmfusion_repo_args and
-# fortyfive_repo_id, is shared. Bazzite runs numbered scripts as separate
-# processes; that split does not fit state that later transactions still need.
+# Most stages are sourced so shell state, including rpmfusion_repo_args and
+# fortyfive_repo_id, is shared. Stage 03 has no shared shell state and runs as
+# its own process, matching the upstream Bazzite DX package script.
 #
 # Stage 03 is the upstream DX package layer, including Docker CE. Omit that
-# source line to drop the layer later, and adjust the Stage 08 units that
+# command to drop the layer later, and adjust the Stage 08 units that
 # depend on it. See stages/03-dx-packages.sh and stages/08-services.sh.
 #
 # Version pins stay in this file. Renovate's regex managers and
@@ -56,8 +56,7 @@ source "${BUILD_ROOT}/lib/copr.sh"
 source "${BUILD_ROOT}/stages/01-repositories.sh"
 # shellcheck source=stages/02-fedora-packages.sh
 source "${BUILD_ROOT}/stages/02-fedora-packages.sh"
-# shellcheck source=stages/03-dx-packages.sh
-source "${BUILD_ROOT}/stages/03-dx-packages.sh"
+bash "${BUILD_ROOT}/stages/03-dx-packages.sh"
 # shellcheck source=stages/04-third-party-packages.sh
 source "${BUILD_ROOT}/stages/04-third-party-packages.sh"
 # shellcheck source=stages/05-copr-packages.sh

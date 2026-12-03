@@ -1,67 +1,52 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -xeuo pipefail
 
-# Fedora 45 DX starts from bazzite-deck. Install the additional tooling here.
-# Keep Docker first and scoped so later transactions see containerd.io.
-# Stage 08 owns the Docker and libvirt socket defaults.
-
-if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-    echo "ERROR: source stages/03-dx-packages.sh from build.sh." >&2
-    exit 1
-fi
-
-docker_packages=(
-    containerd.io
-    docker-buildx-plugin
-    docker-ce
-    docker-ce-cli
-    docker-compose-plugin
-)
-
-dnf5 --refresh --enable-repo=docker-ce-stable install -y \
-    "${docker_packages[@]}"
-
-# Restore DX-specific tooling that is present in upstream DX but missing from deck.
-dx_debug_packages=(
-    android-tools
-    bcc
-    bpftop
-    bpftrace
-    ccache
-    nicstat
-    numactl
-    sysprof
-    tiptop
-)
-dx_editor_packages=(
-    flatpak-builder
-    git-subtree
-    ramalama
-)
-dx_container_packages=(
-    podman-machine
-    podman-tui
-)
-dx_virtualization_packages=(
-    guestfs-tools
-    libvirt
-    qemu
-    qemu-kvm
-    virt-manager
-)
-dx_remote_packages=(
-    rclone
-    restic
-    waypipe
-    zsh
-)
-dx_acceleration_packages=(
-    rocm-hip
-)
+echo "::group::Install packages (DX)"
+trap 'echo "::endgroup::"' EXIT
 
 dnf5 install -y \
-    "${dx_debug_packages[@]}" \
-    "${dx_editor_packages[@]}" \
-    "${dx_container_packages[@]}" \
-    "${dx_virtualization_packages[@]}" \
-    "${dx_remote_packages[@]}" \
-    "${dx_acceleration_packages[@]}"
+    android-tools \
+    bcc \
+    bpftop \
+    bpftrace \
+    ccache \
+    flatpak-builder \
+    git-subtree \
+    google-noto-sans-fonts \
+    nicstat \
+    numactl \
+    podman-machine \
+    podman-tui \
+    python3-ramalama \
+    restic \
+    rclone \
+    sysprof \
+    tiptop \
+    usbmuxd \
+    waypipe \
+    zsh
+
+dnf5 remove -y mesa-libOpenCL
+dnf5 --setopt=install_weak_deps=False install -y \
+    qemu \
+    libvirt \
+    qemu-kvm \
+    virt-manager \
+    edk2-ovmf \
+    guestfs-tools
+
+dnf5 install --enable-repo="copr:copr.fedorainfracloud.org:ublue-os:packages" -y \
+    ublue-setup-services
+
+dnf5 config-manager addrepo --from-repofile="https://packages.microsoft.com/yumrepos/vscode/config.repo"
+dnf5 config-manager setopt vscode-yum.enabled=0
+dnf5 install --enable-repo="vscode-yum" -y code
+
+dnf5 config-manager addrepo --from-repofile="https://download.docker.com/linux/fedora/docker-ce.repo"
+dnf5 config-manager setopt docker-ce-stable.enabled=0
+dnf5 install --enable-repo="docker-ce-stable" -y \
+    containerd.io \
+    docker-buildx-plugin \
+    docker-ce \
+    docker-ce-cli \
+    docker-compose-plugin
