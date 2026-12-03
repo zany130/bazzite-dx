@@ -31,11 +31,8 @@ BASE_PACKAGES = [
     "bsdtar",
     "google-authenticator",
     "kvantum",
-    "python3-pygame",
     "rEFInd",
     "rEFInd-tools",
-    "tesseract",
-    "mosh",
 ]
 
 DX_GROUPS = {
