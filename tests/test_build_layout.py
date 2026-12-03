@@ -34,7 +34,6 @@ BASE_PACKAGES = [
     "python3-pygame",
     "rEFInd",
     "rEFInd-tools",
-    "solaar",
     "tesseract",
     "mosh",
 ]
