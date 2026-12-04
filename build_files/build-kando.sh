@@ -21,7 +21,7 @@ grep -qE '^kwin(-|[0-9])' "${workdir}/runtime-rpms"
 dnf5 install -y gcc-c++ cmake ninja-build extra-cmake-modules \
     kwin-devel kf6-kcoreaddons-devel libdrm-devel libepoxy-devel \
     wayland-devel libxkbcommon-devel libxcb-devel xcb-util-devel \
-    mesa-libGL-devel libinput-devel qt6-qtbase-devel
+    libglvnd-devel libinput-devel qt6-qtbase-devel
 
 while IFS= read -r package; do
     if ! rpm -q "${package}" >/dev/null; then
