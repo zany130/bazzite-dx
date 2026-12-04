@@ -4,7 +4,7 @@ COPY build_files /
 COPY system_files /system_files
 
 # Base Image
-FROM ghcr.io/ublue-os/bazzite-deck:stable@sha256:82f61f7fe93abbb5cbe53f0c9cc06b4d6b21282d82dc7a689411ae74325f4843
+FROM ghcr.io/ublue-os/bazzite-deck:stable@sha256:82f61f7fe93abbb5cbe53f0c9cc06b4d6b21282d82dc7a689411ae74325f4843 AS image-base
 
 COPY --from=ctx /system_files /
 
@@ -58,5 +58,14 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     chmod 0644 /usr/lib/systemd/user/gamescope-app@.service && \
     chmod 0644 /usr/lib/systemd/user/gamescope-session-plus@ogui-steam.service.d/10-apps.conf && \
     chmod 0644 /etc/gamescope/apps.d/*.conf && \
-    chmod 0755 /usr/libexec/gamescope-xvfb-launch && \
-    bootc container lint
+    chmod 0755 /usr/libexec/gamescope-xvfb-launch
+
+FROM image-base AS kando-build
+RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=cache,dst=/var/cache \
+    --mount=type=tmpfs,dst=/tmp \
+    bash /ctx/build-kando.sh
+
+FROM image-base AS final
+COPY --from=kando-build /kandointegration.so /usr/lib/qt6/plugins/kwin/effects/plugins/kandointegration.so
+RUN bootc container lint
