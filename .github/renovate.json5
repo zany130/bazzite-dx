@@ -7,12 +7,13 @@
   rebaseWhen: 'never',
   customManagers: [
     {
-      // Matches inline `# renovate: datasource=... depName=...` annotations in build.sh.
-      // Restrict to github-releases so the digest-aware manager below is the
+      // Matches inline `# renovate: datasource=... depName=...` annotations in supported build scripts.
+      // Keep the generic manager limited to github-releases so the digest-aware manager below is the
       // only match for rEFInd_GUI.
       customType: 'regex',
       managerFilePatterns: [
         '/^build_files/build\\.sh$/',
+        '/^build_files/build-kando\\.sh$/',
       ],
       matchStrings: [
         '# renovate: datasource=(?<datasource>github-releases) depName=(?<depName>[^\\s]+)[^\\n]*\\n[A-Z_]+_VERSION="(?<currentValue>[^"]+)"',

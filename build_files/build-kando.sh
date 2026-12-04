@@ -4,6 +4,7 @@
 set -ouex pipefail
 
 # Update the checksum together with the upstream release.
+# renovate: datasource=github-releases depName=kando-menu/kwin-integration
 KANDO_KWIN_VERSION="v0.4.2"
 KANDO_KWIN_SHA256="f2dc86aa6fcdb46576d8d03875cc2497b36a63e2519cab0db62a3a8c523be7b8"
 
