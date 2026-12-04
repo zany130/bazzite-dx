@@ -67,5 +67,5 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     bash /ctx/build-kando.sh
 
 FROM image-base AS final
-COPY --from=kando-build /kandointegration.so /usr/lib/qt6/plugins/kwin/effects/plugins/kandointegration.so
+COPY --from=kando-build /kandointegration.so /usr/lib64/qt6/plugins/kwin/effects/plugins/kandointegration.so
 RUN bootc container lint
