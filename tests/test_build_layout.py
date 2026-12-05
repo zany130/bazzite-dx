@@ -167,7 +167,7 @@ class BuildLayoutTest(unittest.TestCase):
             'dnf5 install --enable-repo="copr:copr.fedorainfracloud.org:ublue-os:packages" -y',
             dx,
         )
-        self.assertIn('dnf5 install --enable-repo="vscode-yum" -y code', dx)
+        self.assertNotIn('dnf5 install --enable-repo="vscode-yum" -y code', dx)
         self.assertIn('dnf5 install --enable-repo="docker-ce-stable" -y', dx)
         self.assertNotIn("dnf5 config-manager addrepo --from-repofile=\"https://download.docker.com/", dx)
         self.assertLess(dx.index("dnf5 install -y"), dx.index("dnf5 remove -y"))
