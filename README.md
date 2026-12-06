@@ -297,3 +297,14 @@ Run `ujust install-portmaster` to install, repair, enable, disable, or remove Po
 It is not preinstalled or enabled by the image. Native application/intelligence updates use
 persistent writable storage. See [Portmaster setup, migration, and validation](PORTMASTER.md)
 for the explicit firewall switch, prerequisites, retained data, and VM acceptance checks.
+
+### Optional Kando integration
+
+`ujust setup-kando` opts into the Kando Flatpak and user-local native KWin plugin
+management. The image contains only a checksum-pinned standalone manager; no native
+plugin is built into the image and no login/update hooks run before opt-in.
+
+Use `ujust update-kando-integration`, `ujust kando-status`, and
+`ujust remove-kando-integration` to prepare updates, inspect status, or remove the
+native integration while preserving Kando and its menus. See [Kando integration](KANDO.md)
+for setup, rollback behavior and validation limits.

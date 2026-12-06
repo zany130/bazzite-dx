@@ -165,3 +165,23 @@ install-portmaster $ACTION="prompt":
         ugum confirm 'Enable Portmaster at boot and replace firewalld? Disable/uninstall will restore its recorded state.' || exit 0
     fi
     sudo /usr/libexec/bazzite-dx-portmaster "$action"
+
+# Opt in to Kando Flatpak and user-local native integration; logout required
+[group('applications')]
+setup-kando:
+    /usr/bin/kando-kwin-manager setup
+
+# Prepare cached native effects for booted and staged deployments
+[group('applications')]
+update-kando-integration:
+    /usr/bin/kando-kwin-manager update
+
+# Report Kando, KWin, selected effect compatibility and automation
+[group('applications')]
+kando-status:
+    /usr/bin/kando-kwin-manager status
+
+# Remove owned native integration; keep Kando and menus, offer cache cleanup
+[group('applications')]
+remove-kando-integration:
+    /usr/bin/kando-kwin-manager remove

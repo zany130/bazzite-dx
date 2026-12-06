@@ -23,6 +23,10 @@ REFIND_GUI_SHA256="1d1d87d0206ad5e408dbd45b000613ae9e6e48723edb6c92d8c70ba22c4fa
 # Updated on Renovate PRs by refind-checksums.yml before dispatching the image build.
 REFIND_GUI_SOURCE_SHA256="94fb78edbc2bac425a794abb8dcbabc2d9b6ced39f65b3531f33a8b842af543c"
 
+# renovate: datasource=github-release-attachments depName=zany130/kando-kwin-manager
+KANDO_MANAGER_VERSION="v0.2.0"
+KANDO_MANAGER_SHA256="249080f87d5c71433cba3ee2e0565300bad0f8012a25a534e49406c8c5d9d05f"
+
 # renovate: datasource=github-releases depName=zany130/cockpit-probe versioning=loose
 COCKPIT_HARDWARE_PROBE_VERSION="v1.0"
 # SHA256 is NOT auto-updated by Renovate; update manually when COCKPIT_HARDWARE_PROBE_VERSION changes.
