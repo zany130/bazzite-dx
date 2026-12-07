@@ -185,3 +185,15 @@ kando-status:
 [group('applications')]
 remove-kando-integration:
     /usr/bin/kando-kwin-manager remove
+
+# Manage the optional KNS-only Discover storefront in its own Fedora Distrobox
+[group('applications')]
+setup-plasma-store $ACTION="install":
+    #!/usr/bin/bash
+    set -euo pipefail
+    case "${ACTION}" in
+        install|setup) exec /usr/libexec/bazzite-plasma-store setup ;;
+        update) exec /usr/libexec/bazzite-plasma-store update ;;
+        uninstall) exec /usr/libexec/bazzite-plasma-store uninstall ;;
+        *) echo "Usage: ujust setup-plasma-store [install|update|uninstall]" >&2; exit 2 ;;
+    esac

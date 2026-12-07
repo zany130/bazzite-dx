@@ -1,0 +1,305 @@
+#!/usr/bin/python3
+"""Experimental KNS-only Discover integration. No host package installation."""
+import configparser
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+NAME = 'plasma-store'
+MARKER = 'bazzite-plasma-store-v1'
+PACKAGES = ['plasma-discover', 'plasma-discover-kns', 'libplasma', 'kwin-common',
+            'plasma-workspace-libs', 'kdeplasma-addons', 'libksysguard']
+MATCH = ['kf6-knewstuff', 'kf6-kpackage', 'libplasma', 'kwin-common',
+         'plasma-workspace-libs', 'kdeplasma-addons', 'libksysguard']
+# External installers run downloaded scripts; deliberately not enabled yet.
+CATEGORIES = {'colorschemes', 'icons', 'xcursor', 'wallpaper', 'window-decorations',
+              'aurorae', 'plasma-themes', 'plasmoids', 'lookandfeel', 'ksplash',
+              'kwinscripts', 'kwineffect', 'kwinswitcher', 'wallpaperplugin',
+              'comic', 'systemmonitor-faces', 'systemmonitor-presets'}
+COMMANDS = {
+ 'plasma-apply-colorscheme': '/usr/bin/plasma-apply-colorscheme',
+ 'plasma-apply-cursortheme': '/usr/bin/plasma-apply-cursortheme',
+ 'plasma-apply-wallpaperimage': '/usr/bin/plasma-apply-wallpaperimage',
+ 'plasma-apply-desktoptheme': '/usr/bin/plasma-apply-desktoptheme',
+ 'plasma-apply-lookandfeel': '/usr/bin/plasma-apply-lookandfeel',
+ '/usr/libexec/plasma-changeicons': '/usr/libexec/plasma-changeicons',
+ '/usr/libexec/kwin-applywindowdecoration': '/usr/libexec/kwin-applywindowdecoration',
+ '/usr/libexec/plasma-apply-aurorae': '/usr/libexec/plasma-apply-aurorae',
+}
+
+def run(args, **kw):
+    return subprocess.run(args, check=True, **kw)
+
+def capture(args):
+    return subprocess.check_output(args, text=True).strip()
+
+def base():
+    return Path(os.environ.get('XDG_DATA_HOME', str(Path.home()/'.local/share'))) / NAME
+
+def owned(path):
+    if path.is_symlink():
+        raise RuntimeError(f'Refusing symlink: {path}')
+    if path.exists() and (not (path/'ownership').is_file() or (path/'ownership').read_text() != MARKER):
+        raise RuntimeError(f'Refusing unowned directory: {path}')
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (path/'ownership').write_text(MARKER)
+
+def acquire_lock(path):
+    handle = open(path/'launch.lock', 'w')
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise RuntimeError('Close Plasma Add-on Store before changing its setup')
+    return handle
+
+
+def version(package, container=False):
+    args = ['rpm', '-q', '--qf', '%{VERSION}', package]
+    if container:
+        args = ['distrobox', 'enter', '-n', NAME, '--'] + args
+    return capture(args)
+
+def check_versions():
+    if os.geteuid() == 0:
+        raise RuntimeError('Run the storefront as your normal user')
+    expected = (base()/'container-id').read_text().strip()
+    if capture(['podman','inspect','--format','{{.Id}}',NAME]) != expected:
+        raise RuntimeError('Container identity changed; refusing to launch')
+    for p in MATCH:
+        a, b = version(p), version(p, True)
+        if a != b:
+            raise RuntimeError(f'{p}: host {a}, container {b}; update container before launching')
+
+def desktop_text(script):
+    # Desktop Exec uses double-quote/backslash escaping, not POSIX shell quoting.
+    escaped = str(script).replace('\\', '\\\\').replace('"', '\\"').replace('`', '\\`').replace('$', '\\$').replace('%', '%%')
+    return ('[Desktop Entry]\nType=Application\nName=Plasma Add-on Store (Discover)\n'
+            'Comment=KDE user add-ons in a dedicated Fedora Distrobox\n'
+            f'Exec=/usr/bin/python3 "{escaped}" launch\nIcon=plasma\n'
+            'Terminal=false\nCategories=Settings;DesktopSettings;\n'
+            'Keywords=Discover;Plasma;KDE;Add-ons;Addons;Widgets;Themes;KNS;\n'
+            'StartupNotify=true\nX-Bazzite-PlasmaStore=true\n')
+
+def setup(update=False):
+    if os.geteuid() == 0:
+        raise RuntimeError('Run setup as your normal user')
+    if Path('/run/.containerenv').exists():
+        raise RuntimeError('Run setup on the host')
+    path = base()
+    owned(path)
+    lock = acquire_lock(path)  # Keep held throughout setup/update.
+    exists = subprocess.run(['podman', 'container', 'exists', NAME]).returncode == 0
+    if exists:
+        info = json.loads(capture(['podman','inspect',NAME]))[0]
+        if info.get('Config',{}).get('Labels',{}).get('manager') != 'distrobox':
+            raise RuntimeError('Existing plasma-store is not a Distrobox; refusing to reuse')
+        # An existing container must be explicitly enrolled after inspection.
+        if not (path/'container-id').exists():
+            raise RuntimeError('Existing plasma-store not enrolled. Inspect it and use enroll first.')
+        if (path/'container-id').read_text().strip() != info['Id']:
+            raise RuntimeError('Container identity changed; refusing to modify it')
+    else:
+        release = capture(['rpm', '-E', '%fedora'])
+        if not release.isdigit():
+            raise RuntimeError('Cannot determine host Fedora release')
+        run(['distrobox','create','--name',NAME,'--image',
+             f'registry.fedoraproject.org/fedora-toolbox:{release}','--yes','--no-entry'])
+        (path/'container-id').write_text(capture(['podman','inspect','--format','{{.Id}}',NAME]))
+    run(['distrobox','enter','-n',NAME,'--','true'])
+    # Container root only. No sudo or package operations on the host.
+    run(['podman','exec','--user','0',NAME,'sh','-c',
+         'test -f /run/.containerenv && . /etc/os-release && test "$ID" = fedora'])
+    run(['podman','exec','--user','0',NAME,'dnf','install','-y',
+         '--setopt=install_weak_deps=False',*PACKAGES])
+    if update:
+        run(['podman','exec','--user','0',NAME,'dnf','upgrade','-y',
+             '--setopt=install_weak_deps=False'])
+    check_versions()
+    # Keep the app self-contained even when invoked from a staged source checkout.
+    script = path/'plasma-store.py'
+    if Path(__file__).resolve() != script.resolve():
+        shutil.copyfile(__file__, script)
+    desktop = path.parent/'applications/org.bazzite.PlasmaAddonStore.desktop'
+    desktop.parent.mkdir(parents=True, exist_ok=True)
+    if desktop.exists() and 'X-Bazzite-PlasmaStore=true' not in desktop.read_text():
+        raise RuntimeError('Refusing to overwrite unrelated launcher')
+    desktop.write_text(desktop_text(script))
+    print('Installed Plasma Add-on Store. User add-ons and default handlers are unchanged.')
+
+def rewrite(text, script):
+    cfg = configparser.ConfigParser(interpolation=None, strict=True)
+    cfg.optionxform = str
+    cfg.read_string(text)
+    group = 'KNewStuff' if cfg.has_section('KNewStuff') else 'KNewStuff3'
+    if not cfg.has_section(group):
+        raise RuntimeError('Missing KNS group')
+    sec = cfg[group]
+    for key in ('InstallationCommand', 'UninstallCommand', 'AdoptionCommand'):
+        cmd = sec.get(key, '')
+        if not cmd:
+            continue
+        args = shlex.split(cmd)
+        if key != 'AdoptionCommand' or args[0] not in COMMANDS:
+            raise RuntimeError(f'Unreviewed command: {key}={cmd}')
+        expected = ['--apply', '%f'] if args[0] == 'plasma-apply-lookandfeel' else ['%d' if args[0].endswith('plasma-changeicons') else '%f']
+        if args[1:] != expected:
+            raise RuntimeError(f'Unreviewed arguments: {cmd}')
+        # KNS itself quotes %f/%d before KShell::splitArgs. Keep placeholders unquoted.
+        replacement = '/usr/bin/python3 ' + shlex.quote(str(script)) + ' forward ' + shlex.quote(args[0]) + ' ' + ' '.join(expected)
+        text = re.sub(r'^' + key + r'=.*$', lambda m: key+'='+replacement, text, flags=re.M)
+    return text
+
+def make_view(destination, source, script):
+    owned(destination)
+    # Rebuilt while holding launcher lock; only task-owned links/files are replaced.
+    for entry in destination.iterdir():
+        if entry.name == 'ownership':
+            continue
+        if entry.is_symlink() or entry.is_file():
+            entry.unlink()
+        elif entry.name == 'knsrcfiles':
+            shutil.rmtree(entry)
+        else:
+            raise RuntimeError(f'Unexpected file in view: {entry}')
+    for child in source.iterdir():
+        if child.name not in ('knsrcfiles', 'ownership'):
+            (destination/child.name).symlink_to(child, target_is_directory=child.is_dir())
+    kns = destination/'knsrcfiles'
+    kns.mkdir()
+    for name in sorted(CATEGORIES):
+        src = source/'knsrcfiles'/f'{name}.knsrc'
+        if src.exists():
+            (kns/src.name).write_text(rewrite(src.read_text(), script))
+
+def environment(path, view):
+    env = os.environ.copy()
+    for key in ('QT_PLUGIN_PATH','QML2_IMPORT_PATH','QML_IMPORT_PATH','LD_LIBRARY_PATH','LD_PRELOAD'):
+        env.pop(key, None)
+    if not Path('/run/.containerenv').exists():
+        env.pop('DBUS_SYSTEM_BUS_ADDRESS', None)
+    env.update(XDG_DATA_DIRS=str(view), XDG_CONFIG_HOME=str(path/'config'),
+               XDG_CONFIG_DIRS=str(path/'config-system'), TMPDIR=str(path/'tmp'),
+               KPACKAGE_DEP_RESOLVERS_PATH=str(path/'handlers'), XDG_CURRENT_DESKTOP='KDE')
+    return env
+
+def prepare(path):
+    script = path/'plasma-store.py'
+    for directory in ('config','config-system','tmp','handlers'):
+        (path/directory).mkdir(mode=0o700, exist_ok=True)
+    # GenericDataLocation searches DATA_HOME first; refuse unexpected overriding catalogs.
+    if list((path.parent/'knsrcfiles').glob('*.knsrc')):
+        raise RuntimeError('User knsrc overrides need review before launch')
+    make_view(path/'host-view', Path('/usr/share'), script)
+    for name in ('knshandler', 'appstreamhandler'):
+        p = path/'handlers'/name
+        p.write_text('#!/bin/sh\nexec /usr/bin/python3 '+shlex.quote(str(script))+' dependency '+shlex.quote(name)+' "$@"\n')
+        p.chmod(0o700)
+    handlers = Path('/usr/libexec/kf6/kpackagehandlers')
+    if handlers.exists() and {p.name for p in handlers.iterdir()} - {'knshandler','appstreamhandler'}:
+        raise RuntimeError('New host dependency handlers require review')
+
+def launch(extra):
+    path = base()
+    owned(path)
+    lock = acquire_lock(path)  # Keep held until Discover exits.
+    owner = capture(['gdbus', 'call', '--session', '--dest', 'org.freedesktop.DBus',
+                     '--object-path', '/org/freedesktop/DBus', '--method',
+                     'org.freedesktop.DBus.NameHasOwner', 'org.kde.discover'])
+    if owner == '(true,)':
+        raise RuntimeError('Another Discover instance is running; close it first')
+    check_versions()
+    prepare(path)
+    run(['distrobox','enter','-n',NAME,'--','/usr/bin/python3',str(path/'plasma-store.py'),'inside',*extra])
+
+def inside(extra):
+    if os.environ.get('CONTAINER_ID') != NAME or not Path('/run/.containerenv').exists():
+        raise RuntimeError('Expected plasma-store container')
+    path = base()
+    # Build view using container libraries/data, but host KNS definitions.
+    make_view(path/'container-view', Path('/usr/share'), path/'plasma-store.py')
+    kns = path/'container-view/knsrcfiles'
+    shutil.rmtree(kns)
+    shutil.copytree(path/'host-view/knsrcfiles', kns)
+    fallback = Path('/usr/libexec/kf6/kpackagehandlers')
+    if fallback.exists() and {p.name for p in fallback.iterdir()} - {'knshandler','appstreamhandler'}:
+        raise RuntimeError('New container dependency handlers require review')
+    env = environment(path, path/'container-view')
+    env['DBUS_SYSTEM_BUS_ADDRESS'] = 'unix:path=/run/host/run/dbus/system_bus_socket'
+    # Do not permit caller arguments to switch backends or run headless updates.
+    if extra not in ([], ['--listbackends']):
+        raise RuntimeError('Unsupported launcher arguments')
+    os.execvpe('/usr/bin/plasma-discover', ['plasma-discover','--backends','kns-backend',*(extra or ['--mode','installed'])], env)
+
+def forward(args):
+    if not args or args[0] not in COMMANDS:
+        raise RuntimeError('Unapproved host command')
+    key, *rest = args
+    if key == 'plasma-apply-lookandfeel':
+        if len(rest) != 2 or rest[0] != '--apply':
+            raise RuntimeError('Invalid adoption arguments')
+    elif len(rest) != 1:
+        raise RuntimeError('Invalid adoption arguments')
+    value = rest[-1]
+    if not value or value.startswith('-') or '\x00' in value:
+        raise RuntimeError('Invalid adoption target')
+    cmd = [COMMANDS[key], *rest]
+    if Path('/run/.containerenv').exists():
+        cmd = ['distrobox-host-exec','/usr/bin/python3',str(base()/'plasma-store.py'),'forward',*args]
+        run(cmd)
+    else:
+        run(cmd, env=environment(base(), base()/'host-view'))
+
+def dependency(args):
+    if len(args) != 2 or args[0] != 'knshandler':
+        raise RuntimeError('Only reviewed user-level KNS dependencies are supported; appstream is blocked')
+    uri = urlsplit(args[1])
+    parts = uri.path.strip('/').split('/')
+    if (uri.scheme != 'kns' or uri.netloc not in {n+'.knsrc' for n in CATEGORIES}
+        or len(parts) != 2 or parts[0] != 'api.kde-look.org' or not parts[1].isdigit()
+        or uri.fragment or (uri.query and not re.fullmatch(r'linkid=[0-9]+', uri.query))):
+        raise RuntimeError('Unreviewed KNS dependency URL: '+args[1])
+    if Path('/run/.containerenv').exists():
+        run(['distrobox-host-exec','/usr/bin/python3',str(base()/'plasma-store.py'),'dependency',*args])
+        return
+    registry = base().parent/'knewstuff3'
+    alias = registry/'aurorae.knsregistry'
+    target = registry/'window-decorations.knsregistry'
+    if not alias.is_symlink() or alias.resolve() != target.resolve():
+        raise RuntimeError('Host knshandler would modify aurorae registry; refusing automatic migration')
+    run(['/usr/libexec/kf6/kpackagehandlers/knshandler',args[1]], env=environment(base(),base()/'host-view'))
+
+def uninstall():
+    path = base()
+    if not path.exists():
+        print('Plasma Add-on Store is not installed.')
+        return
+    owned(path)
+    desktop = path.parent/'applications/org.bazzite.PlasmaAddonStore.desktop'
+    if desktop.exists() and 'X-Bazzite-PlasmaStore=true' in desktop.read_text():
+        desktop.unlink()
+    print('Launcher removed. Container, integration files, and all add-ons retained for reversible rollback.')
+
+if __name__ == '__main__':
+    try:
+        action, *args = sys.argv[1:] or ['launch']
+        if action in ('setup','update'): setup(action == 'update')
+        elif action == 'launch': launch(args)
+        elif action == 'inside': inside(args)
+        elif action == 'forward': forward(args)
+        elif action == 'dependency': dependency(args)
+        elif action == 'uninstall': uninstall()
+        elif action == 'enroll':
+            owned(base())
+            (base()/'container-id').write_text(capture(['podman','inspect','--format','{{.Id}}',NAME]))
+        else: raise RuntimeError('Unknown action')
+    except (RuntimeError, subprocess.CalledProcessError, OSError) as error:
+        print(f'Plasma Add-on Store: {error}', file=sys.stderr)
+        sys.exit(1)
