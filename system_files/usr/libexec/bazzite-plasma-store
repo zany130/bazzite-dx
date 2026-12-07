@@ -217,9 +217,10 @@ def launch(extra):
         raise RuntimeError('Another Discover instance is running; close it first')
     check_versions()
     prepare(path)
-    run(['distrobox','enter','-n',NAME,'--','/usr/bin/python3',str(path/'plasma-store.py'),'inside',*extra])
+    config = json.dumps({key: os.environ[key] for key in ('XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS') if key in os.environ})
+    run(['distrobox','enter','-n',NAME,'--','/usr/bin/python3',str(path/'plasma-store.py'),'inside',config,*extra])
 
-def inside(extra):
+def inside(extra, host_config):
     if os.environ.get('CONTAINER_ID') != NAME or not Path('/run/.containerenv').exists():
         raise RuntimeError('Expected plasma-store container')
     path = base()
@@ -232,13 +233,14 @@ def inside(extra):
     if fallback.exists() and {p.name for p in fallback.iterdir()} - {'knshandler','appstreamhandler'}:
         raise RuntimeError('New container dependency handlers require review')
     env = environment(path, path/'container-view')
+    env['BAZZITE_PLASMA_STORE_HOST_CONFIG'] = host_config
     env['DBUS_SYSTEM_BUS_ADDRESS'] = 'unix:path=/run/host/run/dbus/system_bus_socket'
     # Do not permit caller arguments to switch backends or run headless updates.
     if extra not in ([], ['--listbackends']):
         raise RuntimeError('Unsupported launcher arguments')
     os.execvpe('/usr/bin/plasma-discover', ['plasma-discover','--backends','kns-backend',*(extra or ['--mode','installed'])], env)
 
-def forward(args):
+def forward(args, host_config=None):
     if not args or args[0] not in COMMANDS:
         raise RuntimeError('Unapproved host command')
     key, *rest = args
@@ -252,10 +254,25 @@ def forward(args):
         raise RuntimeError('Invalid adoption target')
     cmd = [COMMANDS[key], *rest]
     if Path('/run/.containerenv').exists():
-        cmd = ['distrobox-host-exec','/usr/bin/python3',str(base()/'plasma-store.py'),'forward',*args]
+        config = os.environ.get('BAZZITE_PLASMA_STORE_HOST_CONFIG')
+        if config is None:
+            raise RuntimeError('Missing host configuration')
+        cmd = ['distrobox-host-exec','/usr/bin/python3',str(base()/'plasma-store.py'),'forward-host',config,*args]
         run(cmd)
     else:
-        run(cmd, env=environment(base(), base()/'host-view'))
+        config = os.environ if host_config is None else host_config
+        if host_config is not None and not isinstance(config, dict):
+            raise RuntimeError('Invalid host configuration')
+        env = environment(base(), base()/'host-view')
+        env.pop('BAZZITE_PLASMA_STORE_HOST_CONFIG', None)
+        for key in ('XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS'):
+            if key in config:
+                if not isinstance(config[key], str):
+                    raise RuntimeError('Invalid host configuration')
+                env[key] = config[key]
+            else:
+                env.pop(key, None)
+        run(cmd, env=env)
 
 def dependency(args):
     if len(args) != 2 or args[0] != 'knshandler':
@@ -272,6 +289,9 @@ def dependency(args):
     registry = base().parent/'knewstuff3'
     alias = registry/'aurorae.knsregistry'
     target = registry/'window-decorations.knsregistry'
+    if not alias.exists() and not alias.is_symlink():
+        registry.mkdir(parents=True, exist_ok=True)
+        alias.symlink_to(target.name)
     if not alias.is_symlink() or alias.resolve() != target.resolve():
         raise RuntimeError('Host knshandler would modify aurorae registry; refusing automatic migration')
     run(['/usr/libexec/kf6/kpackagehandlers/knshandler',args[1]], env=environment(base(),base()/'host-view'))
@@ -292,14 +312,15 @@ if __name__ == '__main__':
         action, *args = sys.argv[1:] or ['launch']
         if action in ('setup','update'): setup(action == 'update')
         elif action == 'launch': launch(args)
-        elif action == 'inside': inside(args)
+        elif action == 'inside': inside(args[1:], args[0])
         elif action == 'forward': forward(args)
+        elif action == 'forward-host': forward(args[1:], json.loads(args[0]))
         elif action == 'dependency': dependency(args)
         elif action == 'uninstall': uninstall()
         elif action == 'enroll':
             owned(base())
             (base()/'container-id').write_text(capture(['podman','inspect','--format','{{.Id}}',NAME]))
         else: raise RuntimeError('Unknown action')
-    except (RuntimeError, subprocess.CalledProcessError, OSError) as error:
+    except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError, IndexError) as error:
         print(f'Plasma Add-on Store: {error}', file=sys.stderr)
         sys.exit(1)

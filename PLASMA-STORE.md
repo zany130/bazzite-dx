@@ -43,8 +43,10 @@ update, and Fedora-release migration is not automated.
 Approved adoption commands and constrained KNS dependency resolution use
 `distrobox-host-exec` with argument-preserving forwarding. Arbitrary external
 installation/uninstallation commands and AppStream dependencies are rejected.
+Adoption commands use the host's XDG configuration, while Discover remains isolated.
 The host KNS helper's legacy aurorae-registry migration is guarded against
-unexpected existing files. D-Bus network-status access is scoped to the launcher.
+unexpected existing files; a missing registry alias is created without replacing data.
+D-Bus network-status access is scoped to the launcher.
 Another Discover instance blocks launch, and an active store blocks setup/update.
 
 This is not a sandbox: shared home, desktop D-Bus, add-ons, and approved host
