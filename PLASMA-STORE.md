@@ -45,8 +45,9 @@ update, and Fedora-release migration is not automated.
 Approved adoption commands and constrained KNS dependency resolution use
 `distrobox-host-exec` with argument-preserving forwarding. Arbitrary external
 installation/uninstallation commands and AppStream dependencies are rejected.
-Adoption commands use the host's XDG configuration, including a custom
-`XDG_CONFIG_HOME`, while Discover remains isolated. The host KNS helper's legacy
+Discover and its adoption commands use the host's XDG configuration, including a custom
+`XDG_CONFIG_HOME`. The container installs Plasma's Qt integration and Kvantum so that
+configuration can select the host theme. The host KNS helper's legacy
 aurorae-registry migration is guarded against unexpected existing files; a
 missing `aurorae.knsregistry` alias is created as a relative symlink to
 `window-decorations.knsregistry` and an existing registry is not replaced.

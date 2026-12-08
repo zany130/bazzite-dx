@@ -18,7 +18,7 @@ from xml.sax.saxutils import escape
 NAME = 'plasma-store'
 MARKER = 'bazzite-plasma-store-v1'
 PACKAGES = ['plasma-discover', 'plasma-discover-kns', 'libplasma', 'kwin-common',
-            'plasma-workspace-libs', 'kdeplasma-addons', 'libksysguard']
+            'plasma-workspace-libs', 'kdeplasma-addons', 'libksysguard', 'plasma-integration', 'kvantum']
 MATCH = ['kf6-knewstuff', 'kf6-kpackage', 'libplasma', 'kwin-common',
          'plasma-workspace-libs', 'kdeplasma-addons', 'libksysguard']
 # External installers run downloaded scripts; deliberately not enabled yet.
@@ -177,9 +177,11 @@ def discover_command(extra):
 
 def exec_discover(argv, env):
     plugin = installed_page_plugin()
+    # argv starts with Discover's program name. The direct exec keeps that as
+    # argv[0]. Bubblewrap needs the executable once, followed by the real arguments.
     if plugin is not None and shutil.which('bwrap'):
         os.execvpe('bwrap', ['bwrap', '--dev-bind', '/', '/', '--bind', str(plugin), str(SYSTEM_KNS_BACKEND),
-                             '--', '/usr/bin/plasma-discover', *argv], env)
+                             '--', '/usr/bin/plasma-discover', *argv[1:]], env)
         return
     if plugin is not None:
         print('Plasma Add-on Store: bubblewrap is unavailable; using the packaged Discover backend.', file=sys.stderr)
@@ -456,10 +458,24 @@ def environment(path, view):
     if not Path('/run/.containerenv').exists():
         env.pop('DBUS_SYSTEM_BUS_ADDRESS', None)
     env.update(XDG_DATA_DIRS=str(path/'discover-categories') + ':' + str(view),
-               XDG_CONFIG_HOME=str(path/'config'),
-               XDG_CONFIG_DIRS=str(path/'config-system'), TMPDIR=str(path/'tmp'),
+               TMPDIR=str(path/'tmp'),
                KPACKAGE_DEP_RESOLVERS_PATH=str(path/'handlers'), XDG_CURRENT_DESKTOP='KDE')
     return env
+
+def apply_host_config(env, host_config):
+    """Keep Discover on the host configuration directory, including a custom one."""
+    if isinstance(host_config, str):
+        host_config = json.loads(host_config) if host_config else {}
+    # os.environ is a mapping but not a dict. Reject lists and other values.
+    if not hasattr(host_config, 'keys'):
+        raise RuntimeError('Invalid host configuration')
+    for key in ('XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS'):
+        if key in host_config:
+            if not isinstance(host_config[key], str):
+                raise RuntimeError('Invalid host configuration')
+            env[key] = host_config[key]
+        else:
+            env.pop(key, None)
 
 def prepare(path):
     script = path/'plasma-store.py'
@@ -506,6 +522,7 @@ def inside(extra, host_config):
     if fallback.exists() and {p.name for p in fallback.iterdir()} - {'knshandler','appstreamhandler'}:
         raise RuntimeError('New container dependency handlers require review')
     env = environment(path, path/'container-view')
+    apply_host_config(env, host_config)
     env['BAZZITE_PLASMA_STORE_HOST_CONFIG'] = host_config
     env['DBUS_SYSTEM_BUS_ADDRESS'] = 'unix:path=/run/host/run/dbus/system_bus_socket'
     # Do not permit caller arguments to switch backends or run headless updates.
@@ -540,13 +557,7 @@ def forward(args, host_config=None):
             raise RuntimeError('Invalid host configuration')
         env = environment(base(), base()/'host-view')
         env.pop('BAZZITE_PLASMA_STORE_HOST_CONFIG', None)
-        for key in ('XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS'):
-            if key in config:
-                if not isinstance(config[key], str):
-                    raise RuntimeError('Invalid host configuration')
-                env[key] = config[key]
-            else:
-                env.pop(key, None)
+        apply_host_config(env, config)
         run(cmd, env=env)
 
 def dependency(args):
