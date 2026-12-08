@@ -17,8 +17,8 @@ scoped to that category, so a search covers the exposed add-on types together.
 Discover's application-focused Home page may be empty with only KNS enabled.
 
 - `ujust setup-plasma-store update` updates packages in the dedicated container,
-  refreshes the helper and launcher, and rebuilds the temporary Installed-page
-  workaround when the installed Discover version changed.
+  refreshes the helper and launcher, and downloads a new Installed-page plugin
+  when one is published for the installed Discover version.
 - `ujust setup-plasma-store uninstall` removes the launcher only. It retains the
   container, helper/configuration files, KNS registries, and all installed add-ons.
 - Running setup again restores the launcher. Removing the container or add-ons
@@ -135,28 +135,28 @@ describes the list changing between sessions, which this page value does not
 by itself explain.
 
 Until Fedora's Discover packages contain the upstream fix, setup and update
-apply that one-token change inside the `plasma-store` container only:
+download a precompiled KNS backend for the installed `plasma-discover` NEVRA
+from the `kns-backend-524210` GitHub release. The image does not contain that
+plugin, and the container does not compile it.
 
 - The packaged `/usr/lib64/qt6/plugins/discover/kns-backend.so` is never
-  replaced. Launch bind-mounts a private plugin for that process when its
-  Discover factory id and SHA-256 match the stamp for the installed
-  `plasma-discover` NEVRA.
-- The private plugin is built from the container's matching source package
-  after Fedora's own patches are applied, and only during setup or update.
-  Opening the store does not compile it again.
-- After a container update, a stamp for the previous NEVRA is ignored and the
-  original backend is used until the next setup or update rebuilds it.
-- If the source already requests page `0`, or no longer contains the known
-  page `-1` call, the workaround records `upstream-fixed` and stops.
-- If the source download, build, or ABI check fails, the stamp records
-  `unavailable` and launch uses the packaged backend. The next setup or update
-  tries again. The first successful build installs compile dependencies inside
-  the container and can take several minutes.
+  replaced. Launch bind-mounts the cached plugin for that process when its
+  SHA-256 and Discover factory id match the installed package.
+- Opening the store does not download or build anything. A container update
+  changes the NEVRA, so the previous plugin is ignored until the next setup
+  or update finds a matching asset.
+- A Discover version with no published asset, including one that already
+  contains the upstream fix, uses Fedora's original backend.
+- A failed download or an ABI mismatch does the same. The next setup or
+  update tries again.
+- Another package version can be built with the `Discover KNS backend 524210`
+  workflow and added to that same release. User machines pick it up from the
+  release manifest; it does not require a new image.
 
-The result is stored in `discover-installed-page.json` and
-`discover-page0/kns-backend.so` under the Plasma Add-on Store data directory.
-Uninstall leaves both files in place with the container and add-ons. Discover
-is not version-checked against the host because it is not installed there.
+The cache is `discover-installed-page.json` and `discover-page0/kns-backend.so`
+under the Plasma Add-on Store data directory. Uninstall leaves both files in
+place with the container and add-ons. Discover is not version-checked against
+the host because it is not installed there.
 
 ### NT Legacy
 
