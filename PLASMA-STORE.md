@@ -16,8 +16,9 @@ The launcher opens Discover in the **Plasma Addons** category. Its search field 
 scoped to that category, so a search covers the exposed add-on types together.
 Discover's application-focused Home page may be empty with only KNS enabled.
 
-- `ujust setup-plasma-store update` updates packages in the dedicated container
-  and refreshes the helper and launcher.
+- `ujust setup-plasma-store update` updates packages in the dedicated container,
+  refreshes the helper and launcher, and rebuilds the temporary Installed-page
+  workaround when the installed Discover version changed.
 - `ujust setup-plasma-store uninstall` removes the launcher only. It retains the
   container, helper/configuration files, KNS registries, and all installed add-ons.
 - Running setup again restores the launcher. Removing the container or add-ons
@@ -118,34 +119,44 @@ warning remains for portal-dependent actions.
 
 The helper tests cover forwarding restrictions, host XDG restoration, the
 aurorae alias, quoting, launcher arguments, category metadata, ownership,
-locking, and image recipe placement.
+locking, image recipe placement, and the temporary Installed-page workaround.
 
 ## Known limitations
 
 ### Installed page
 
 The Installed page can show "Nothing found" while an add-on's own page still
-shows Remove. That split is in upstream Discover 6.8.4 and KNewStuff 6.32.0,
-including current Discover master. Discover asks for installed entries with
-page `-1`. `AtticaRequester` returns installed entries only when the page is
-`0`; any other page finishes with an empty list. A copied registry produced
-that result on the container's KNewStuff library. Update detection uses a
-different request and is unaffected.
+shows Remove. Discover 6.8.4 asks for installed entries on page `-1`.
+KNewStuff returns that complete set only on page `0`; every other page,
+including `-1`, is empty so `fetchMore` can stop. Update detection uses a
+different request and is unaffected. This is
+[KDE bug 524210](https://bugs.kde.org/show_bug.cgi?id=524210). The report also
+describes the list changing between sessions, which this page value does not
+by itself explain.
 
-The upstream-compatible change is to request page `0` from
-`KNSBackend::search`, or to treat a negative page as the first page for
-`Filter::Installed`. This tree does not ship a rebuilt Discover or KNewStuff.
-`ujust setup-plasma-store update` runs `dnf upgrade` inside the container and
-would replace a locally built package, and keeping a patch across those
-upgrades would be a downstream fork of a package that also has the bug on a
-normal Plasma system. Discover is not version-checked against the host because
-it is not installed there.
+Until Fedora's Discover packages contain the upstream fix, setup and update
+apply that one-token change inside the `plasma-store` container only:
 
-[KDE bug 524210](https://bugs.kde.org/show_bug.cgi?id=524210) describes the
-same empty Installed list for a widget that is installed according to its own
-page. The page `-1` request is a concrete cause of the empty list; that report
-also describes the list changing between sessions, which this page value does
-not by itself explain.
+- The packaged `/usr/lib64/qt6/plugins/discover/kns-backend.so` is never
+  replaced. Launch bind-mounts a private plugin for that process when its
+  Discover factory id and SHA-256 match the stamp for the installed
+  `plasma-discover` NEVRA.
+- The private plugin is built from the container's matching source package
+  after Fedora's own patches are applied, and only during setup or update.
+  Opening the store does not compile it again.
+- After a container update, a stamp for the previous NEVRA is ignored and the
+  original backend is used until the next setup or update rebuilds it.
+- If the source already requests page `0`, or no longer contains the known
+  page `-1` call, the workaround records `upstream-fixed` and stops.
+- If the source download, build, or ABI check fails, the stamp records
+  `unavailable` and launch uses the packaged backend. The next setup or update
+  tries again. The first successful build installs compile dependencies inside
+  the container and can take several minutes.
+
+The result is stored in `discover-installed-page.json` and
+`discover-page0/kns-backend.so` under the Plasma Add-on Store data directory.
+Uninstall leaves both files in place with the container and add-ons. Discover
+is not version-checked against the host because it is not installed there.
 
 ### NT Legacy
 

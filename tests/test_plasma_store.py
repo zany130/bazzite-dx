@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 from importlib.machinery import SourceFileLoader
 import json
@@ -179,4 +180,133 @@ class StoreTests(unittest.TestCase):
             self.assertNotIn('QT_PLUGIN_PATH',env)
             self.assertNotIn('LD_LIBRARY_PATH',env)
             self.assertEqual(env['XDG_DATA_DIRS'],'/tmp/store/discover-categories:/tmp/view')
+    def test_page0_fix_is_one_token_and_stops_when_upstream_changes(self):
+        broken='before\n'+s.INSTALLED_PAGE_NEEDLE+');\nafter\n'
+        self.assertEqual(s.page0_state(broken),'needs-patch')
+        fixed=s.apply_page_fix(broken)
+        self.assertEqual(fixed.count(s.INSTALLED_PAGE_FIX),1)
+        self.assertNotIn('-1, ENGINE_PAGE_SIZE',fixed)
+        self.assertEqual(s.page0_state(fixed),'upstream-fixed')
+        self.assertEqual(s.page0_state('no request here'),'unrecognized')
+        self.assertEqual(s.page0_state('uses ENGINE_PAGE_SIZE differently'),'upstream-fixed')
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/'libdiscover/backends/KNSBackend/KNSBackend.cpp'
+            source.parent.mkdir(parents=True)
+            source.write_text('nothing')
+            with self.assertRaises(RuntimeError):s.patch_discover_source(tmp)
+            source.write_text(broken)
+            self.assertEqual(s.patch_discover_source(tmp),'needs-patch')
+            self.assertIn(s.INSTALLED_PAGE_FIX,source.read_text())
+            self.assertEqual(s.patch_discover_source(tmp),'upstream-fixed')
+            nested=Path(tmp)/'BUILD'/'plasma-discover-6.8.4-build'/'discover-6.8.4'
+            shutil_source=nested/'libdiscover/backends/KNSBackend/KNSBackend.cpp'
+            shutil_source.parent.mkdir(parents=True)
+            shutil_source.write_text(broken)
+            (nested/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.16)\n')
+            (nested.parent/'SPECPARTS').mkdir()
+            self.assertEqual(s.discover_source_root(Path(tmp)/'BUILD'), nested)
+            (nested/'.git').mkdir()
+            with self.assertRaises(RuntimeError):s.discover_source_root(Path(tmp)/'BUILD')
+    def test_page0_cache_rejects_a_different_discover_build(self):
+        iid='org.kde.discover.6.8.4.AbstractResourcesBackendFactory'
+        system=b'\x00'+iid.encode()+b'\x00'
+        other=b'\x00org.kde.discover.6.9.0.AbstractResourcesBackendFactory\x00'
+        self.assertEqual(s.plugin_iid(system),iid)
+        self.assertIsNone(s.plugin_iid(system+other))
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin=Path(tmp)/'kns-backend.so'
+            plugin.write_bytes(system)
+            nevra='plasma-discover-6.8.4-1.fc45.x86_64'
+            stamp={'bug':s.PAGE0_BUG,'status':'patched','discover_nevra':nevra,'system_iid':iid,
+                   'plugin_iid':iid,'plugin':str(plugin),'plugin_sha256':hashlib.sha256(system).hexdigest()}
+            self.assertEqual(s.compatible_plugin(stamp,nevra,system),plugin)
+            self.assertIsNone(s.compatible_plugin(stamp,'plasma-discover-6.8.5-1.fc45.x86_64',system))
+            self.assertIsNone(s.compatible_plugin(stamp,nevra,other))
+            plugin.write_bytes(system+b'changed')
+            self.assertIsNone(s.compatible_plugin(stamp,nevra,system))
+            retired=dict(stamp,status='upstream-fixed')
+            self.assertTrue(s.page0_current(retired,nevra,system))
+            self.assertIsNone(s.compatible_plugin(retired,nevra,system))
+            unavailable={'bug':s.PAGE0_BUG,'status':'unavailable','discover_nevra':nevra,'system_iid':iid}
+            self.assertFalse(s.page0_current(unavailable,nevra,system))
+            plugin.unlink()
+            plugin.symlink_to('/usr/lib64/qt6/plugins/discover/kns-backend.so')
+            self.assertIsNone(s.compatible_plugin(stamp,nevra,system))
+    def test_launch_bind_mounts_only_a_compatible_cached_backend(self):
+        argv=s.discover_command([])
+        self.assertEqual(argv,['plasma-discover','--backends','kns-backend','--category','Plasma Addons'])
+        with patch.object(s,'installed_page_plugin',return_value=Path('/tmp/private-kns.so')), \
+             patch.object(s.shutil,'which',return_value='/usr/bin/bwrap'), \
+             patch.object(s.os,'execvpe') as execvpe:
+            s.exec_discover(argv,{'HOME':'/tmp'})
+            mounted=execvpe.call_args.args[1]
+            self.assertEqual(execvpe.call_args.args[0],'bwrap')
+            self.assertEqual(mounted[:6],['bwrap','--dev-bind','/','/','--bind','/tmp/private-kns.so'])
+            self.assertEqual(mounted[-len(argv):],argv)
+        with patch.object(s,'installed_page_plugin',return_value=None), patch.object(s.os,'execvpe') as execvpe:
+            s.exec_discover(argv,{})
+            self.assertEqual(execvpe.call_args.args,('/usr/bin/plasma-discover',argv,{}))
+        with patch.object(s,'installed_page_plugin',return_value=Path('/tmp/private-kns.so')), \
+             patch.object(s.shutil,'which',return_value=None), patch.object(s.os,'execvpe') as execvpe:
+            s.exec_discover(argv,{})
+            self.assertEqual(execvpe.call_args.args[0],'/usr/bin/plasma-discover')
+    def test_failed_or_fixed_build_never_replaces_the_packaged_backend(self):
+        iid='org.kde.discover.6.8.4.AbstractResourcesBackendFactory'
+        nevra='plasma-discover-6.8.4-1.fc45.x86_64'
+        with tempfile.TemporaryDirectory() as tmp:
+            system=Path(tmp)/'packaged.so'
+            system.write_bytes(b'\x00'+iid.encode()+b'\x00')
+            store=Path(tmp)/'plasma-store'
+            store.mkdir()
+            original=system.read_bytes()
+            real_exists=Path.exists
+            def exists(path):
+                return path==Path('/run/.containerenv') or real_exists(path)
+            def run_ensure(build):
+                with patch.dict(s.os.environ,{'CONTAINER_ID':s.NAME},clear=False), \
+                     patch.object(Path,'exists',autospec=True,side_effect=exists), \
+                     patch.object(s,'base',return_value=store), patch.object(s,'capture',return_value=nevra), \
+                     patch.object(s,'SYSTEM_KNS_BACKEND',system), patch.object(s,'build_page0_plugin',side_effect=build):
+                    s.ensure_page0()
+            run_ensure(RuntimeError('compile failed'))
+            self.assertEqual(system.read_bytes(),original)
+            self.assertEqual(s.read_page0_stamp(store)['status'],'unavailable')
+            self.assertFalse((store/'discover-page0'/'kns-backend.so').exists())
+            def fixed_build(work, destination):
+                return 'upstream-fixed'
+            run_ensure(fixed_build)
+            self.assertEqual(s.read_page0_stamp(store)['status'],'upstream-fixed')
+            self.assertFalse((store/'discover-page0'/'kns-backend.so').exists())
+            outside=Path(tmp)/'outside'
+            outside.mkdir()
+            linked=store/'discover-page0'
+            if linked.exists():
+                linked.rmdir()
+            linked.symlink_to(outside)
+            (store/s.PAGE0_STAMP).unlink()
+            with patch.dict(s.os.environ,{'CONTAINER_ID':s.NAME},clear=False), \
+                 patch.object(Path,'exists',autospec=True,side_effect=exists), \
+                 patch.object(s,'base',return_value=store), patch.object(s,'capture',return_value=nevra), \
+                 patch.object(s,'SYSTEM_KNS_BACKEND',system):
+                with self.assertRaises(RuntimeError):
+                    s.ensure_page0()
+            self.assertEqual(list(outside.iterdir()),[])
+            self.assertTrue(linked.is_symlink())
+    def test_setup_rebuilds_only_when_the_cached_workaround_is_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(s,'capture',return_value='no') as capture, patch.object(s,'run') as run:
+                s.refresh_installed_page_fix(Path(tmp))
+                self.assertIn('page0-needed',capture.call_args.args[0])
+                run.assert_not_called()
+            calls=[]
+            with patch.object(s,'capture',return_value='yes'), patch.object(s,'run',side_effect=lambda args,**kw: calls.append(args)):
+                s.refresh_installed_page_fix(Path(tmp))
+            flat=[arg for call in calls for arg in call]
+            self.assertIn('builddep',flat)
+            self.assertIn('ensure-page0',flat)
+            self.assertNotIn('rpm-ostree',flat)
+            with patch.object(s,'capture',side_effect=s.subprocess.CalledProcessError(1,['distrobox'])), \
+                 patch.object(s,'run') as run:
+                s.refresh_installed_page_fix(Path(tmp))
+                run.assert_not_called()
 if __name__=='__main__':unittest.main()
