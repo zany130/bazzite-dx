@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from urllib.parse import urlsplit
+from xml.sax.saxutils import escape
 
 NAME = 'plasma-store'
 MARKER = 'bazzite-plasma-store-v1'
@@ -179,13 +180,52 @@ def make_view(destination, source, script):
         if src.exists():
             (kns/src.name).write_text(rewrite(src.read_text(), script))
 
+def category_xml(filename, display_name):
+    # Discover's --category flag matches Category::untranslatedName(). KNS backends
+    # build "Plasma Addons" with i18n() and leave that field empty, so the flag
+    # cannot see them. CategoriesReader fills the field from this XML and ORs one
+    # file per exposed knsrc into the same top-level category.
+    safe_name, safe_display = escape(filename), escape(display_name)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<Menu>\n <Menu>\n'
+            '  <Name>Plasma Addons</Name>\n  <Icon>plasma</Icon>\n  <Addons/>\n'
+            '  <Include>\n   <Category>' + safe_name + '</Category>\n  </Include>\n'
+            '  <Menu>\n   <Name>' + safe_display + '</Name>\n   <Icon>plasma</Icon>\n'
+            '   <Addons/>\n   <Include>\n    <Category>' + safe_name + '</Category>\n'
+            '   </Include>\n  </Menu>\n </Menu>\n</Menu>\n')
+
+def knsrc_display_name(knsrc):
+    cfg = configparser.ConfigParser(interpolation=None, strict=True)
+    cfg.optionxform = str
+    cfg.read_string(knsrc.read_text())
+    group = 'KNewStuff' if cfg.has_section('KNewStuff') else 'KNewStuff3'
+    if not cfg.has_section(group):
+        raise RuntimeError(f'Missing KNS group in {knsrc.name}')
+    return cfg[group].get('Name') or knsrc.stem
+
+def write_categories(path, knsrc_dir):
+    knsrcs = sorted(Path(knsrc_dir).glob('*.knsrc'))
+    unexpected = [knsrc.name for knsrc in knsrcs if knsrc.stem not in CATEGORIES]
+    if unexpected:
+        raise RuntimeError('Unexpected knsrc in view: ' + ', '.join(unexpected))
+    destination = path/'discover-categories'/'libdiscover'/'categories'
+    destination.mkdir(parents=True, exist_ok=True)
+    expected = set()
+    for knsrc in knsrcs:
+        name = f'{knsrc.name}-categories.xml'
+        expected.add(name)
+        (destination/name).write_text(category_xml(knsrc.name, knsrc_display_name(knsrc)))
+    for old in destination.glob('*-categories.xml'):
+        if old.name not in expected:
+            old.unlink()
+
 def environment(path, view):
     env = os.environ.copy()
     for key in ('QT_PLUGIN_PATH','QML2_IMPORT_PATH','QML_IMPORT_PATH','LD_LIBRARY_PATH','LD_PRELOAD'):
         env.pop(key, None)
     if not Path('/run/.containerenv').exists():
         env.pop('DBUS_SYSTEM_BUS_ADDRESS', None)
-    env.update(XDG_DATA_DIRS=str(view), XDG_CONFIG_HOME=str(path/'config'),
+    env.update(XDG_DATA_DIRS=str(path/'discover-categories') + ':' + str(view),
+               XDG_CONFIG_HOME=str(path/'config'),
                XDG_CONFIG_DIRS=str(path/'config-system'), TMPDIR=str(path/'tmp'),
                KPACKAGE_DEP_RESOLVERS_PATH=str(path/'handlers'), XDG_CURRENT_DESKTOP='KDE')
     return env
@@ -198,6 +238,7 @@ def prepare(path):
     if list((path.parent/'knsrcfiles').glob('*.knsrc')):
         raise RuntimeError('User knsrc overrides need review before launch')
     make_view(path/'host-view', Path('/usr/share'), script)
+    write_categories(path, path/'host-view'/'knsrcfiles')
     for name in ('knshandler', 'appstreamhandler'):
         p = path/'handlers'/name
         p.write_text('#!/bin/sh\nexec /usr/bin/python3 '+shlex.quote(str(script))+' dependency '+shlex.quote(name)+' "$@"\n')
@@ -229,6 +270,7 @@ def inside(extra, host_config):
     kns = path/'container-view/knsrcfiles'
     shutil.rmtree(kns)
     shutil.copytree(path/'host-view/knsrcfiles', kns)
+    write_categories(path, kns)
     fallback = Path('/usr/libexec/kf6/kpackagehandlers')
     if fallback.exists() and {p.name for p in fallback.iterdir()} - {'knshandler','appstreamhandler'}:
         raise RuntimeError('New container dependency handlers require review')
@@ -238,7 +280,8 @@ def inside(extra, host_config):
     # Do not permit caller arguments to switch backends or run headless updates.
     if extra not in ([], ['--listbackends']):
         raise RuntimeError('Unsupported launcher arguments')
-    os.execvpe('/usr/bin/plasma-discover', ['plasma-discover','--backends','kns-backend',*(extra or ['--mode','installed'])], env)
+    # "Plasma Addons" is the untranslated name written by write_categories().
+    os.execvpe('/usr/bin/plasma-discover', ['plasma-discover','--backends','kns-backend',*(extra or ['--category','Plasma Addons'])], env)
 
 def forward(args, host_config=None):
     if not args or args[0] not in COMMANDS:

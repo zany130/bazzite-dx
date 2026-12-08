@@ -313,8 +313,9 @@ for setup, rollback behavior and validation limits.
 
 `ujust setup-plasma-store` installs **Plasma Add-on Store (Discover)** in a dedicated
 Fedora Distrobox named `plasma-store`. It loads only Discover's KNewStuff backend
-for user-level Plasma add-ons; Discover and its KDE libraries are not added to
-the host image. The launcher is searchable by “Discover”, “widgets”, and “themes”.
+for user-level Plasma add-ons and opens the Plasma Addons category. Discover and
+its KDE libraries are not added to the host image. The launcher is searchable by
+“Discover”, “widgets”, and “themes”.
 
 Use `ujust setup-plasma-store update` to update the dedicated container, or
 `ujust setup-plasma-store uninstall` to remove the launcher while preserving
