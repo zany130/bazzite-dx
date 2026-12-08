@@ -67,6 +67,7 @@ class StoreTests(unittest.TestCase):
                self.assertEqual(container_env['XDG_CONFIG_HOME'],str(Path(tmp)/'config'))
                self.assertEqual(container_env['XDG_CONFIG_DIRS'],str(Path(tmp)/'config-system'))
                self.assertEqual(container_env['BAZZITE_PLASMA_STORE_HOST_CONFIG'],serialized)
+               self.assertEqual(execvpe.call_args.args[1], ['plasma-discover','--backends','kns-backend','--category','Plasma Addons'])
         with patch.dict(s.os.environ,container_env,clear=True), \
             patch.object(Path,'exists',return_value=True), patch.object(s,'run') as run:
             s.forward(['plasma-apply-colorscheme','Breeze'])
@@ -78,7 +79,7 @@ class StoreTests(unittest.TestCase):
             s.forward(forwarded[-2:],json.loads(forwarded[-3]))
             env=run.call_args.kwargs['env']
             self.assertEqual({key:env[key] for key in config},config)
-            self.assertEqual(env['XDG_DATA_DIRS'],str(s.base()/'host-view'))
+            self.assertEqual(env['XDG_DATA_DIRS'],str(s.base()/'discover-categories')+':'+str(s.base()/'host-view'))
     def test_adoption_restores_unset_host_config(self):
         with patch.dict(s.os.environ,{'XDG_CONFIG_HOME':'/private/config',
                                     'XDG_CONFIG_DIRS':'/private/system'},clear=True), \
@@ -138,10 +139,44 @@ class StoreTests(unittest.TestCase):
         self.assertIn('Name=Plasma Add-on Store (Discover)\n',text)
         self.assertIn('Discover',next(line for line in text.splitlines() if line.startswith('Keywords=')).split('=',1)[1].split(';'))
         self.assertIn('%%',text)
+    def test_launch_category_and_listbackends(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(s,'base',return_value=Path(tmp)), \
+            patch.dict(s.os.environ,{'CONTAINER_ID':s.NAME},clear=True), \
+            patch.object(Path,'exists',autospec=True,side_effect=lambda path: path == Path('/run/.containerenv')), \
+            patch.object(s,'make_view'), patch.object(s.shutil,'rmtree'), patch.object(s.shutil,'copytree'), \
+            patch.object(s.os,'execvpe') as execvpe:
+            s.inside(['--listbackends'], '{}')
+            self.assertEqual(execvpe.call_args.args[1], ['plasma-discover','--backends','kns-backend','--listbackends'])
+            with self.assertRaises(RuntimeError):
+                s.inside(['--mode','installed'], '{}')
+            execvpe.assert_called_once()
+    def test_category_xml_uses_untranslated_plasma_addons_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, knsrc_dir = Path(tmp), Path(tmp)/'knsrcfiles'
+            knsrc_dir.mkdir()
+            (knsrc_dir/'plasmoids.knsrc').write_text('[KNewStuff]\nName=Plasma Widgets & More\nCategories=Plasma 6 Extensions\n')
+            (knsrc_dir/'lookandfeel.knsrc').write_text('[KNewStuff]\nName=Global Themes\n')
+            stale = root/'discover-categories'/'libdiscover'/'categories'
+            stale.mkdir(parents=True)
+            (stale/'removed.knsrc-categories.xml').write_text('stale')
+            s.write_categories(root, knsrc_dir)
+            s.write_categories(root, knsrc_dir)
+            written = sorted(p.name for p in stale.glob('*-categories.xml'))
+            self.assertEqual(written, ['lookandfeel.knsrc-categories.xml','plasmoids.knsrc-categories.xml'])
+            text = (stale/'plasmoids.knsrc-categories.xml').read_text()
+            self.assertIn('<Name>Plasma Addons</Name>', text)
+            self.assertIn('<Category>plasmoids.knsrc</Category>', text)
+            self.assertIn('<Name>Plasma Widgets &amp; More</Name>', text)
+            self.assertNotIn('InstallationCommand', text)
+            (knsrc_dir/'evil.knsrc').write_text('[KNewStuff]\nName=Nope\n')
+            with self.assertRaises(RuntimeError):
+                s.write_categories(root, knsrc_dir)
+            env = s.environment(root, root/'host-view')
+            self.assertEqual(env['XDG_DATA_DIRS'], str(root/'discover-categories')+':'+str(root/'host-view'))
     def test_environment_does_not_mix_host_libraries(self):
         with patch.dict(s.os.environ,{'QT_PLUGIN_PATH':'/host/plugins','LD_LIBRARY_PATH':'/host/lib'}):
             env=s.environment(Path('/tmp/store'),Path('/tmp/view'))
             self.assertNotIn('QT_PLUGIN_PATH',env)
             self.assertNotIn('LD_LIBRARY_PATH',env)
-            self.assertEqual(env['XDG_DATA_DIRS'],'/tmp/view')
+            self.assertEqual(env['XDG_DATA_DIRS'],'/tmp/store/discover-categories:/tmp/view')
 if __name__=='__main__':unittest.main()

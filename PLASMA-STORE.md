@@ -12,7 +12,8 @@ The launcher includes Discover, Plasma, KDE, Add-ons, Addons, Widgets, Themes,
 and KNS search keywords. It does not register MIME handlers or replace the
 system software store.
 
-The app starts on Installed. Select Plasma Addons in its sidebar to browse.
+The launcher opens Discover in the **Plasma Addons** category. Its search field is
+scoped to that category, so a search covers the exposed add-on types together.
 Discover's application-focused Home page may be empty with only KNS enabled.
 
 - `ujust setup-plasma-store update` updates packages in the dedicated container
@@ -43,9 +44,16 @@ update, and Fedora-release migration is not automated.
 Approved adoption commands and constrained KNS dependency resolution use
 `distrobox-host-exec` with argument-preserving forwarding. Arbitrary external
 installation/uninstallation commands and AppStream dependencies are rejected.
-Adoption commands use the host's XDG configuration, while Discover remains isolated.
-The host KNS helper's legacy aurorae-registry migration is guarded against
-unexpected existing files; a missing registry alias is created without replacing data.
+Adoption commands use the host's XDG configuration, including a custom
+`XDG_CONFIG_HOME`, while Discover remains isolated. The host KNS helper's legacy
+aurorae-registry migration is guarded against unexpected existing files; a
+missing `aurorae.knsregistry` alias is created as a relative symlink to
+`window-decorations.knsregistry` and an existing registry is not replaced.
+Discover 6.8 looks up `--category` by the category's untranslated name. KNS
+backends leave that name empty, so the launcher writes one Discover category
+file per exposed `.knsrc` under the private data directory. Those files give
+the shared top-level category the untranslated name `Plasma Addons` and keep
+each type's existing KNS filter. They do not add install commands.
 D-Bus network-status access is scoped to the launcher.
 Another Discover instance blocks launch, and an active store blocks setup/update.
 
@@ -55,30 +63,115 @@ installers, and compiled effects are not supported as a general install workflow
 Matching library versions and host category filters do not guarantee that every
 widget is compatible with the host's Plasma minor version.
 
-## Validation and outstanding checks
+## Validation
 
-The prototype was exercised on Bazzite 45.20261205 with a Fedora 45 container,
-Plasma 6.8.4, KNewStuff/KPackage 6.32.0, and Qt 6.11.2:
+Versions used for the checks below: Bazzite with a Fedora 45 `plasma-store`
+container, Discover 6.8.4, KNewStuff/KPackage 6.32.0, and Qt 6.11.2.
 
-- Real catalog browsing loaded 1,331 Plasma add-ons.
-- Actual KNS library probes passed HTTP archive install/update/remove, with
-  byte comparisons and host Colors settings visibility.
-- An inert KWin package passed native KNS/KPackage install/update/remove and
-  host package visibility. It was never enabled.
-- Container-to-host quoting, an already-installed dependency no-op, repeated
-  setup, update, launcher removal/reinstallation, and the active-store guard passed.
-- Automated GUI installation did not start an observable transaction; GUI
-  install/update/remove remain unverified. New recursive dependencies, adoption
-  actions, all add-on categories, reboot persistence, and fresh image deployment
-  still require acceptance testing.
+### Manual Discover GUI
 
-Two upstream-path limitations were observed: KNS local-file copying corrupted a
-large fixture on both host and container (standalone archive extraction worked),
-and an HTTP update using the same payload URL reused stale cached bytes. HTTP
-installation and updates with versioned payload URLs passed. No global cache or
-host library workaround is installed. A host-portal app-ID warning also remains
-unresolved for portal-dependent actions.
+These flows were exercised in the Discover window inside the Distrobox, not
+only through KNS or KPackage library calls:
 
-Run the repository tests with `python3 -m unittest discover -s tests -p 'test_*.py'`.
-The helper's tests cover forwarding restrictions, quoting, launcher metadata,
-configuration isolation, ownership, locking, and image recipe placement.
+- Launching Discover inside the container.
+- Browsing Plasma add-ons.
+- Searching across add-on types with the Plasma Addons category selected.
+- Recognizing previously installed host plasmoids, including their Remove action.
+- Installing and uninstalling icon themes.
+- Installing plasmoids.
+- Installing a simple global theme (Expose Air Dark).
+- Installing a global theme with dependencies (Reactionary 98), including its
+  supported components and excluding its SDDM theme.
+- Detecting that add-on updates are available.
+
+No installation failure in that pass was traced to the Distrobox integration.
+A later GUI update transaction, applying a theme with an adoption command, and
+a dependency install on a brand-new home directory were not repeated against
+the live desktop in the follow-up. Adoption forwarding and the fresh-profile
+aurorae alias are covered by the helper's unit tests. Running either against
+the live desktop would change the user's configuration.
+
+### This follow-up
+
+- Cold start without category metadata left the window on Home (`Home — Discover`).
+  Discover 6.8.4 accepts `--category`, but it matches the untranslated category
+  name, which the KNS backends do not set.
+- Cold start with the generated category files and `--category "Plasma Addons"`
+  opened that category. KWin reported the caption `Plasma Addons - 1,344 items — Discover`,
+  and the search field was scoped to Plasma Addons. A screenshot taken while
+  the results view was still showing Discover's loading indicator did not show
+  the individual cards; the caption is the application's own count.
+- `SearchRequest` with `Filter::Installed` and page `-1` (the request Discover
+  6.8.4 sends) returned 0 entries. The same request with page `0` returned the
+  copied registry contents: 30 plasmoids and 11 global themes. The user's
+  registry files were not modified. See the Installed-page limitation below.
+- Repository tests: `python3 -m unittest discover -s tests -p 'test_*.py'`
+  (133 tests).
+
+Earlier library checks, separate from the GUI pass, loaded a catalog of about
+1,300 add-ons and passed KNS/KPackage install, update, and remove probes. They
+also saw two upstream cache/copy limitations: local-file copying corrupted a
+large fixture on both host and container, and an HTTP update that reused the
+same payload URL reused stale cached bytes. Versioned payload URLs passed.
+No global cache or host library workaround is installed. A host-portal app-ID
+warning remains for portal-dependent actions.
+
+The helper tests cover forwarding restrictions, host XDG restoration, the
+aurorae alias, quoting, launcher arguments, category metadata, ownership,
+locking, and image recipe placement.
+
+## Known limitations
+
+### Installed page
+
+The Installed page can show "Nothing found" while an add-on's own page still
+shows Remove. That split is in upstream Discover 6.8.4 and KNewStuff 6.32.0,
+including current Discover master. Discover asks for installed entries with
+page `-1`. `AtticaRequester` returns installed entries only when the page is
+`0`; any other page finishes with an empty list. A copied registry produced
+that result on the container's KNewStuff library. Update detection uses a
+different request and is unaffected.
+
+The upstream-compatible change is to request page `0` from
+`KNSBackend::search`, or to treat a negative page as the first page for
+`Filter::Installed`. This tree does not ship a rebuilt Discover or KNewStuff.
+`ujust setup-plasma-store update` runs `dnf upgrade` inside the container and
+would replace a locally built package, and keeping a patch across those
+upgrades would be a downstream fork of a package that also has the bug on a
+normal Plasma system. Discover is not version-checked against the host because
+it is not installed there.
+
+[KDE bug 524210](https://bugs.kde.org/show_bug.cgi?id=524210) describes the
+same empty Installed list for a widget that is installed according to its own
+page. The page `-1` request is a concrete cause of the empty list; that report
+also describes the list changing between sessions, which this page value does
+not by itself explain.
+
+### NT Legacy
+
+[NT Legacy](https://store.kde.org/p/2368172) publishes 51 archives, all with
+version `0.2.14`. KNewStuff's shared installer keeps the first archive when
+every file has the same version and does not ask which file to use. That
+archive is `nt-legacy-color-schemes-0.2.14.tar.xz`, a set of `.colors` files,
+not a Plasma Look and Feel package. Installing it with the same
+`kpackagetool6 --type Plasma/LookAndFeel` path the global-theme definition uses
+reports success and creates `plasma/look-and-feel/colors/`, which System
+Settings does not list as a global theme. A global-theme archive from the same
+entry installs as `com.github.huppiflupp.nt-legacy-desert`. The check used a
+temporary data directory. The live `lookandfeel.knsregistry` has no NT Legacy
+entry, and the live look-and-feel directory has no leftover `colors` package.
+
+This is the same installer used by Discover and by `knewstuff-dialog6` when
+either one calls `Transaction::installLatest`. Discover still has no archive
+picker ([KDE bug 450950](https://bugs.kde.org/show_bug.cgi?id=450950)). The
+native dialog can list the files before install; that dialog was not run
+against the live profile. Nothing in the Distrobox launcher selects the
+archive. No download picker and no extra install-script permission is added
+for this theme.
+
+### Other compatibility
+
+Privileged and SDDM themes, arbitrary installation scripts, and compiled
+effects stay unsupported. Matching library versions do not prove that every
+widget matches the host Plasma minor version. Reboot persistence and a freshly
+deployed image still need their own checks.
