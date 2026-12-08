@@ -65,8 +65,9 @@ class StoreTests(unittest.TestCase):
                 patch.object(s.os,'execvpe') as execvpe:
                s.inside([],serialized)
                container_env=execvpe.call_args.args[2]
-               self.assertEqual(container_env['XDG_CONFIG_HOME'],str(Path(tmp)/'config'))
-               self.assertEqual(container_env['XDG_CONFIG_DIRS'],str(Path(tmp)/'config-system'))
+               self.assertEqual(container_env['XDG_CONFIG_HOME'],config['XDG_CONFIG_HOME'])
+               self.assertEqual(container_env['XDG_CONFIG_DIRS'],config['XDG_CONFIG_DIRS'])
+               self.assertNotIn(str(Path(tmp)/'config'), container_env['XDG_CONFIG_HOME'])
                self.assertEqual(container_env['BAZZITE_PLASMA_STORE_HOST_CONFIG'],serialized)
                self.assertEqual(execvpe.call_args.args[1], ['plasma-discover','--backends','kns-backend','--category','Plasma Addons'])
         with patch.dict(s.os.environ,container_env,clear=True), \
@@ -223,14 +224,24 @@ class StoreTests(unittest.TestCase):
             mounted=execvpe.call_args.args[1]
             self.assertEqual(execvpe.call_args.args[0],'bwrap')
             self.assertEqual(mounted[:6],['bwrap','--dev-bind','/','/','--bind','/tmp/private-kns.so'])
-            self.assertEqual(mounted[-len(argv):],argv)
+            self.assertEqual(mounted[mounted.index('--')+1:],['/usr/bin/plasma-discover',*argv[1:]])
+            self.assertNotIn('plasma-discover',mounted)
+            listed=s.discover_command(['--listbackends'])
+            s.exec_discover(listed,{'HOME':'/tmp'})
+            listed_mount=execvpe.call_args.args[1]
+            self.assertEqual(listed_mount[listed_mount.index('--')+1:],['/usr/bin/plasma-discover',*listed[1:]])
+            self.assertNotIn('plasma-discover',listed_mount)
         with patch.object(s,'installed_page_plugin',return_value=None), patch.object(s.os,'execvpe') as execvpe:
             s.exec_discover(argv,{})
             self.assertEqual(execvpe.call_args.args,('/usr/bin/plasma-discover',argv,{}))
+            self.assertEqual(argv[0],'plasma-discover')
+            self.assertNotIn('plasma-discover',argv[1:])
+            s.exec_discover(s.discover_command(['--listbackends']),{})
+            self.assertEqual(execvpe.call_args.args[1],['plasma-discover','--backends','kns-backend','--listbackends'])
         with patch.object(s,'installed_page_plugin',return_value=Path('/tmp/private-kns.so')), \
              patch.object(s.shutil,'which',return_value=None), patch.object(s.os,'execvpe') as execvpe:
             s.exec_discover(argv,{})
-            self.assertEqual(execvpe.call_args.args[0],'/usr/bin/plasma-discover')
+            self.assertEqual(execvpe.call_args.args,('/usr/bin/plasma-discover',argv,{}))
     def test_cache_downloads_a_matching_plugin_and_keeps_the_packaged_backend(self):
         iid='org.kde.discover.6.8.4.AbstractResourcesBackendFactory'
         nevra='plasma-discover-6.8.4-1.fc45.x86_64'
