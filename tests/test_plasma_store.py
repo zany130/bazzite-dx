@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 from importlib.machinery import SourceFileLoader
 import json
@@ -179,4 +180,114 @@ class StoreTests(unittest.TestCase):
             self.assertNotIn('QT_PLUGIN_PATH',env)
             self.assertNotIn('LD_LIBRARY_PATH',env)
             self.assertEqual(env['XDG_DATA_DIRS'],'/tmp/store/discover-categories:/tmp/view')
+    def test_page0_manifest_accepts_only_the_matching_package(self):
+        nevra='plasma-discover-6.8.4-1.fc45.x86_64'
+        iid='org.kde.discover.6.8.4.AbstractResourcesBackendFactory'
+        digest='a'*64
+        manifest={'bug':s.PAGE0_BUG,'plugins':{nevra:{'file':s.page0_asset_name(nevra),'sha256':digest,'iid':iid}}}
+        self.assertEqual(s.page0_manifest_entry(manifest,nevra)['sha256'],digest)
+        self.assertIsNone(s.page0_manifest_entry(manifest,'plasma-discover-6.8.5-1.fc45.x86_64'))
+        self.assertTrue(s.page0_release_url('manifest.json').startswith('https://github.com/zany130/bazzite-dx/releases/download/kns-backend-524210/'))
+        with self.assertRaises(RuntimeError):s.page0_release_url('../other.so')
+        manifest['plugins'][nevra]['file']='https://example.invalid/plugin.so'
+        with self.assertRaises(RuntimeError):s.page0_manifest_entry(manifest,nevra)
+    def test_page0_cache_rejects_a_different_discover_build(self):
+        iid='org.kde.discover.6.8.4.AbstractResourcesBackendFactory'
+        system=b'\x00'+iid.encode()+b'\x00'
+        other=b'\x00org.kde.discover.6.9.0.AbstractResourcesBackendFactory\x00'
+        self.assertEqual(s.plugin_iid(system),iid)
+        self.assertIsNone(s.plugin_iid(system+other))
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin=Path(tmp)/'kns-backend.so'
+            plugin.write_bytes(system)
+            nevra='plasma-discover-6.8.4-1.fc45.x86_64'
+            stamp={'bug':s.PAGE0_BUG,'status':'patched','discover_nevra':nevra,'system_iid':iid,
+                   'plugin_iid':iid,'plugin':str(plugin),'plugin_sha256':hashlib.sha256(system).hexdigest()}
+            self.assertEqual(s.compatible_plugin(stamp,nevra,system),plugin)
+            self.assertIsNone(s.compatible_plugin(stamp,'plasma-discover-6.8.5-1.fc45.x86_64',system))
+            self.assertIsNone(s.compatible_plugin(stamp,nevra,other))
+            plugin.write_bytes(system+b'changed')
+            self.assertIsNone(s.compatible_plugin(stamp,nevra,system))
+            retired=dict(stamp,status='not-published')
+            self.assertIsNone(s.compatible_plugin(retired,nevra,system))
+            plugin.unlink()
+            plugin.symlink_to('/usr/lib64/qt6/plugins/discover/kns-backend.so')
+            self.assertIsNone(s.compatible_plugin(stamp,nevra,system))
+    def test_launch_bind_mounts_only_a_compatible_cached_backend(self):
+        argv=s.discover_command([])
+        self.assertEqual(argv,['plasma-discover','--backends','kns-backend','--category','Plasma Addons'])
+        with patch.object(s,'installed_page_plugin',return_value=Path('/tmp/private-kns.so')), \
+             patch.object(s.shutil,'which',return_value='/usr/bin/bwrap'), \
+             patch.object(s.os,'execvpe') as execvpe:
+            s.exec_discover(argv,{'HOME':'/tmp'})
+            mounted=execvpe.call_args.args[1]
+            self.assertEqual(execvpe.call_args.args[0],'bwrap')
+            self.assertEqual(mounted[:6],['bwrap','--dev-bind','/','/','--bind','/tmp/private-kns.so'])
+            self.assertEqual(mounted[-len(argv):],argv)
+        with patch.object(s,'installed_page_plugin',return_value=None), patch.object(s.os,'execvpe') as execvpe:
+            s.exec_discover(argv,{})
+            self.assertEqual(execvpe.call_args.args,('/usr/bin/plasma-discover',argv,{}))
+        with patch.object(s,'installed_page_plugin',return_value=Path('/tmp/private-kns.so')), \
+             patch.object(s.shutil,'which',return_value=None), patch.object(s.os,'execvpe') as execvpe:
+            s.exec_discover(argv,{})
+            self.assertEqual(execvpe.call_args.args[0],'/usr/bin/plasma-discover')
+    def test_cache_downloads_a_matching_plugin_and_keeps_the_packaged_backend(self):
+        iid='org.kde.discover.6.8.4.AbstractResourcesBackendFactory'
+        nevra='plasma-discover-6.8.4-1.fc45.x86_64'
+        payload=b'\x00'+iid.encode()+b'\x00plugin'
+        digest=hashlib.sha256(payload).hexdigest()
+        entry={'file':s.page0_asset_name(nevra),'sha256':digest,'iid':iid}
+        with tempfile.TemporaryDirectory() as tmp:
+            system=Path(tmp)/'packaged.so'
+            system.write_bytes(b'\x00'+iid.encode()+b'\x00')
+            store=Path(tmp)/'plasma-store'
+            store.mkdir()
+            original=system.read_bytes()
+            real_exists=Path.exists
+            def exists(path):
+                return path==Path('/run/.containerenv') or real_exists(path)
+            def run_cache(manifest_entry, downloaded=payload):
+                def fetch(url, limit):
+                    self.assertLessEqual(limit,s.PAGE0_DOWNLOAD_LIMIT)
+                    if url.endswith('/manifest.json'):
+                        plugins={} if manifest_entry is None else {nevra:manifest_entry}
+                        return json.dumps({'bug':s.PAGE0_BUG,'plugins':plugins}).encode()
+                    return downloaded
+                with patch.dict(s.os.environ,{'CONTAINER_ID':s.NAME},clear=False), \
+                     patch.object(Path,'exists',autospec=True,side_effect=exists), \
+                     patch.object(s,'base',return_value=store), patch.object(s,'capture',return_value=nevra), \
+                     patch.object(s,'SYSTEM_KNS_BACKEND',system), patch.object(s,'fetch_bytes',side_effect=fetch):
+                    s.cache_page0()
+            run_cache(None)
+            self.assertEqual(system.read_bytes(),original)
+            self.assertEqual(s.read_page0_stamp(store)['status'],'not-published')
+            self.assertFalse((store/'discover-page0'/'kns-backend.so').exists())
+            run_cache(entry)
+            cached=store/'discover-page0'/'kns-backend.so'
+            self.assertEqual(cached.read_bytes(),payload)
+            self.assertEqual(s.read_page0_stamp(store)['plugin_sha256'],digest)
+            self.assertEqual(system.read_bytes(),original)
+            with patch.object(s,'fetch_bytes',side_effect=AssertionError('launch must not download')):
+                self.assertEqual(s.compatible_plugin(s.read_page0_stamp(store),nevra,system.read_bytes()),cached)
+            run_cache(dict(entry,iid='org.kde.discover.6.9.0.AbstractResourcesBackendFactory'))
+            self.assertFalse(cached.exists())
+            self.assertEqual(s.read_page0_stamp(store)['status'],'not-published')
+            outside=Path(tmp)/'outside'
+            outside.mkdir()
+            (store/'discover-page0').rmdir()
+            (store/'discover-page0').symlink_to(outside)
+            with self.assertRaises(RuntimeError):
+                run_cache(entry)
+            self.assertEqual(list(outside.iterdir()),[])
+    def test_setup_only_asks_the_container_to_download_the_plugin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls=[]
+            with patch.object(s,'run',side_effect=lambda args,**kw: calls.append(args)):
+                s.refresh_installed_page_fix(Path(tmp))
+            flat=[arg for call in calls for arg in call]
+            self.assertIn('cache-page0',flat)
+            self.assertNotIn('builddep',flat)
+            self.assertNotIn('dnf',flat)
+            with patch.object(s,'run',side_effect=s.subprocess.CalledProcessError(1,['distrobox'])):
+                s.refresh_installed_page_fix(Path(tmp))
 if __name__=='__main__':unittest.main()

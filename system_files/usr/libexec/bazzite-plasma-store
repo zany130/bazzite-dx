@@ -2,6 +2,7 @@
 """Experimental KNS-only Discover integration. No host package installation."""
 import configparser
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import urllib.request
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
@@ -34,6 +36,234 @@ COMMANDS = {
  '/usr/libexec/kwin-applywindowdecoration': '/usr/libexec/kwin-applywindowdecoration',
  '/usr/libexec/plasma-apply-aurorae': '/usr/libexec/plasma-apply-aurorae',
 }
+# Temporary workaround for KDE bug 524210. A precompiled KNS backend is
+# published per Discover NEVRA. Setup downloads it only when that exact
+# package is installed and its factory id matches. The packaged plugin is
+# never replaced, and versions without an asset keep Fedora's backend.
+SYSTEM_KNS_BACKEND = Path('/usr/lib64/qt6/plugins/discover/kns-backend.so')
+PAGE0_STAMP = 'discover-installed-page.json'
+PAGE0_BUG = '524210'
+PAGE0_REPO = 'zany130/bazzite-dx'
+PAGE0_RELEASE = 'kns-backend-524210'
+PAGE0_DOWNLOAD_LIMIT = 32 * 1024 * 1024
+
+def plugin_iid(data):
+    """Return the single Discover backend factory id embedded in a plugin."""
+    found = set()
+    marker = b'org.kde.discover.'
+    position = 0
+    while True:
+        start = data.find(marker, position)
+        if start < 0:
+            break
+        end = data.find(b'\x00', start)
+        if end < 0 or end - start > 160:
+            break
+        text = data[start:end].decode('ascii', 'replace')
+        if text.endswith('AbstractResourcesBackendFactory') and all(32 <= ord(char) < 127 for char in text):
+            found.add(text)
+        position = start + len(marker)
+    if len(found) != 1:
+        return None
+    return next(iter(found))
+
+def read_page0_stamp(path=None):
+    stamp = (path or base()) / PAGE0_STAMP
+    try:
+        if stamp.is_symlink() or not stamp.is_file():
+            return {}
+        data = json.loads(stamp.read_text())
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+def write_page0_stamp(path, **fields):
+    stamp = path / PAGE0_STAMP
+    if stamp.is_symlink():
+        raise RuntimeError('Refusing to write a symlinked workaround stamp')
+    payload = {'bug': PAGE0_BUG, **fields}
+    temporary = stamp.with_suffix('.json.tmp')
+    temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + '\n')
+    os.replace(temporary, stamp)
+
+def clear_page0_plugin(path):
+    plugin = path / 'discover-page0' / 'kns-backend.so'
+    if plugin.is_symlink():
+        raise RuntimeError('Refusing to remove a symlinked Discover backend')
+    plugin.unlink(missing_ok=True)
+
+def compatible_plugin(stamp, nevra, system):
+    """Return the cached plugin only when it matches this Discover build."""
+    if stamp.get('bug') != PAGE0_BUG or stamp.get('status') != 'patched' or stamp.get('discover_nevra') != nevra:
+        return None
+    system_iid = plugin_iid(system)
+    if not system_iid or stamp.get('system_iid') != system_iid or stamp.get('plugin_iid') != system_iid:
+        return None
+    plugin = Path(str(stamp.get('plugin') or ''))
+    try:
+        if plugin.is_symlink() or not plugin.is_file():
+            return None
+        data = plugin.read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(data).hexdigest() != stamp.get('plugin_sha256') or plugin_iid(data) != system_iid:
+        return None
+    return plugin
+
+def page0_asset_name(nevra):
+    if not re.fullmatch(r'plasma-discover-[A-Za-z0-9._+-]+', nevra or ''):
+        raise RuntimeError('Unexpected plasma-discover package name')
+    return f'kns-backend-{nevra}.so'
+
+def page0_release_url(filename):
+    if filename != 'manifest.json' and not re.fullmatch(r'kns-backend-[A-Za-z0-9._+-]+\.so', filename):
+        raise RuntimeError('Unexpected workaround asset name')
+    return f'https://github.com/{PAGE0_REPO}/releases/download/{PAGE0_RELEASE}/{filename}'
+
+def fetch_bytes(url, limit):
+    """Download one release asset, including GitHub's asset redirect."""
+    if not url.startswith(f'https://github.com/{PAGE0_REPO}/releases/download/{PAGE0_RELEASE}/'):
+        raise RuntimeError('Unexpected workaround URL')
+    allowed = (
+        f'https://github.com/{PAGE0_REPO}/',
+        'https://release-assets.githubusercontent.com/',
+        'https://objects.githubusercontent.com/',
+        'https://github-releases.githubusercontent.com/',
+    )
+    class Guard(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not any(newurl.startswith(prefix) for prefix in allowed):
+                raise RuntimeError('Unexpected workaround download redirect')
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+    opener = urllib.request.build_opener(Guard)
+    request = urllib.request.Request(url, headers={'User-Agent': 'bazzite-plasma-store'})
+    with opener.open(request, timeout=60) as response:
+        chunks = []
+        total = 0
+        while True:
+            block = response.read(64 * 1024)
+            if not block:
+                break
+            total += len(block)
+            if total > limit:
+                raise RuntimeError('Workaround download is unexpectedly large')
+            chunks.append(block)
+    return b''.join(chunks)
+
+def page0_manifest_entry(manifest, nevra):
+    if not isinstance(manifest, dict) or manifest.get('bug') != PAGE0_BUG or not isinstance(manifest.get('plugins'), dict):
+        raise RuntimeError('Workaround manifest is invalid')
+    entry = manifest['plugins'].get(nevra)
+    if entry is None:
+        return None
+    filename = page0_asset_name(nevra)
+    digest = str(entry.get('sha256') or '') if isinstance(entry, dict) else ''
+    iid = str(entry.get('iid') or '') if isinstance(entry, dict) else ''
+    if entry.get('file') != filename or not re.fullmatch(r'[0-9a-f]{64}', digest) or plugin_iid(b'\x00' + iid.encode() + b'\x00') != iid:
+        raise RuntimeError(f'Workaround manifest entry for {nevra} is invalid')
+    return {'file': filename, 'sha256': digest, 'iid': iid}
+
+def installed_page_plugin():
+    """Cached compatible backend, or None to launch the packaged plugin."""
+    try:
+        if not SYSTEM_KNS_BACKEND.is_file() or SYSTEM_KNS_BACKEND.is_symlink():
+            return None
+        return compatible_plugin(read_page0_stamp(), capture(['rpm', '-q', 'plasma-discover']), SYSTEM_KNS_BACKEND.read_bytes())
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+def discover_command(extra):
+    return ['plasma-discover', '--backends', 'kns-backend', *(extra or ['--category', 'Plasma Addons'])]
+
+def exec_discover(argv, env):
+    plugin = installed_page_plugin()
+    if plugin is not None and shutil.which('bwrap'):
+        os.execvpe('bwrap', ['bwrap', '--dev-bind', '/', '/', '--bind', str(plugin), str(SYSTEM_KNS_BACKEND),
+                             '--', '/usr/bin/plasma-discover', *argv], env)
+        return
+    if plugin is not None:
+        print('Plasma Add-on Store: bubblewrap is unavailable; using the packaged Discover backend.', file=sys.stderr)
+    os.execvpe('/usr/bin/plasma-discover', argv, env)
+
+def private_plugin_destination(path):
+    root = path / 'discover-page0'
+    destination = root / 'kns-backend.so'
+    if root.is_symlink() or destination.is_symlink():
+        raise RuntimeError('Refusing to write the patched backend through a symlink')
+    root.mkdir(parents=True, exist_ok=True)
+    resolved = destination.resolve() if destination.exists() else root.resolve() / destination.name
+    if not resolved.is_relative_to(path.resolve()) or resolved == SYSTEM_KNS_BACKEND.resolve():
+        raise RuntimeError('Refusing to write the patched backend outside the Plasma Add-on Store directory')
+    return destination
+
+def record_page0(path, nevra, system_iid, status, error=''):
+    clear_page0_plugin(path)
+    fields = {'discover_nevra': nevra, 'system_iid': system_iid, 'status': status}
+    if error:
+        fields['error'] = str(error)
+    write_page0_stamp(path, **fields)
+    print(f'Plasma Add-on Store: temporary workaround for KDE bug {PAGE0_BUG} was not applied ({error or status}). '
+          'The packaged Discover backend will be used.', file=sys.stderr)
+
+def cache_page0():
+    """Download a matching precompiled backend. Called by setup and update, never by launch."""
+    if os.environ.get('CONTAINER_ID') != NAME or not Path('/run/.containerenv').exists():
+        raise RuntimeError('Expected plasma-store container')
+    path = base()
+    nevra = capture(['rpm', '-q', 'plasma-discover'])
+    if not SYSTEM_KNS_BACKEND.is_file() or SYSTEM_KNS_BACKEND.is_symlink():
+        record_page0(path, nevra, '', 'unavailable', 'packaged KNS backend is missing')
+        return
+    system = SYSTEM_KNS_BACKEND.read_bytes()
+    system_iid = plugin_iid(system)
+    if not system_iid:
+        record_page0(path, nevra, '', 'unavailable', 'installed Discover backend ABI was not recognized')
+        return
+    try:
+        entry = page0_manifest_entry(json.loads(fetch_bytes(page0_release_url('manifest.json'), 256 * 1024)), nevra)
+    except (RuntimeError, OSError, json.JSONDecodeError, UnicodeError, urllib.error.URLError) as error:
+        if compatible_plugin(read_page0_stamp(path), nevra, system) is not None:
+            print(f'Plasma Add-on Store: kept the cached workaround because its manifest could not be read ({error}).', file=sys.stderr)
+            return
+        record_page0(path, nevra, system_iid, 'unavailable', error)
+        return
+    if entry is None:
+        clear_page0_plugin(path)
+        write_page0_stamp(path, discover_nevra=nevra, system_iid=system_iid, status='not-published')
+        print(f'No precompiled Installed-page plugin for {nevra}; using the packaged Discover backend.')
+        return
+    if entry['iid'] != system_iid:
+        record_page0(path, nevra, system_iid, 'not-published', 'plugin ABI does not match the installed Discover')
+        return
+    destination = private_plugin_destination(path)
+    stamp = read_page0_stamp(path)
+    if stamp.get('plugin_sha256') == entry['sha256'] and compatible_plugin(stamp, nevra, system) is not None:
+        return
+    temporary = destination.with_suffix('.so.tmp')
+    try:
+        payload = fetch_bytes(page0_release_url(entry['file']), PAGE0_DOWNLOAD_LIMIT)
+        digest = hashlib.sha256(payload).hexdigest()
+        if digest != entry['sha256'] or plugin_iid(payload) != system_iid:
+            raise RuntimeError('downloaded plugin failed verification')
+        temporary.write_bytes(payload)
+        os.replace(temporary, destination)
+    except (RuntimeError, OSError, urllib.error.URLError) as error:
+        temporary.unlink(missing_ok=True)
+        record_page0(path, nevra, system_iid, 'unavailable', error)
+        return
+    write_page0_stamp(path, discover_nevra=nevra, system_iid=system_iid, status='patched',
+                      plugin=str(destination), plugin_iid=system_iid, plugin_sha256=digest)
+    print(f'Cached the precompiled Discover backend for KDE bug {PAGE0_BUG}. The packaged plugin was not replaced.')
+
+def refresh_installed_page_fix(path):
+    """Fetch the version-specific plugin. No compilers or package builds."""
+    script = path / 'plasma-store.py'
+    try:
+        run(['distrobox', 'enter', '-n', NAME, '--', '/usr/bin/python3', str(script), 'cache-page0'])
+    except (RuntimeError, subprocess.CalledProcessError, OSError) as error:
+        print(f'Plasma Add-on Store: temporary workaround for KDE bug {PAGE0_BUG} was not applied ({error}). '
+              'The packaged Discover backend will be used.', file=sys.stderr)
+
 
 def run(args, **kw):
     return subprocess.run(args, check=True, **kw)
@@ -128,6 +358,7 @@ def setup(update=False):
     script = path/'plasma-store.py'
     if Path(__file__).resolve() != script.resolve():
         shutil.copyfile(__file__, script)
+    refresh_installed_page_fix(path)
     desktop = path.parent/'applications/org.bazzite.PlasmaAddonStore.desktop'
     desktop.parent.mkdir(parents=True, exist_ok=True)
     if desktop.exists() and 'X-Bazzite-PlasmaStore=true' not in desktop.read_text():
@@ -281,7 +512,8 @@ def inside(extra, host_config):
     if extra not in ([], ['--listbackends']):
         raise RuntimeError('Unsupported launcher arguments')
     # "Plasma Addons" is the untranslated name written by write_categories().
-    os.execvpe('/usr/bin/plasma-discover', ['plasma-discover','--backends','kns-backend',*(extra or ['--category','Plasma Addons'])], env)
+    # A compatible cached backend is bind-mounted for this process only.
+    exec_discover(discover_command(extra), env)
 
 def forward(args, host_config=None):
     if not args or args[0] not in COMMANDS:
@@ -359,6 +591,7 @@ if __name__ == '__main__':
         elif action == 'forward': forward(args)
         elif action == 'forward-host': forward(args[1:], json.loads(args[0]))
         elif action == 'dependency': dependency(args)
+        elif action == 'cache-page0': cache_page0()
         elif action == 'uninstall': uninstall()
         elif action == 'enroll':
             owned(base())

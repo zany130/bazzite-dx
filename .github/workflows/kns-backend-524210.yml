@@ -1,0 +1,35 @@
+name: Discover KNS backend 524210
+on:
+  workflow_dispatch:
+    inputs:
+      fedora:
+        description: Fedora release whose plasma-discover package should be patched
+        required: true
+        default: '45'
+        type: string
+permissions:
+  contents: write
+jobs:
+  plugin:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Reject an unexpected Fedora release
+        run: |
+          case "${{ inputs.fedora }}" in
+            ''|*[!0-9]*) exit 1 ;;
+          esac
+      - name: Build the plugin in a disposable Fedora container
+        run: |
+          mkdir -p dist
+          docker run --rm -v "$PWD/.github/plasma-store/build-kns-backend.sh:/build.sh:ro" -v "$PWD/dist:/out" "registry.fedoraproject.org/fedora:${{ inputs.fedora }}" bash /build.sh
+      - name: Publish the version-specific asset
+        if: hashFiles('dist/UPSTREAM_FIXED') == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view kns-backend-524210 >/dev/null 2>&1 || gh release create kns-backend-524210 --target "${GITHUB_SHA}" --title "Temporary Discover Installed-page plugins" --notes "Precompiled KNS backends for KDE bug 524210. This is not a Bazzite release."
+          gh release download kns-backend-524210 --pattern manifest.json --dir existing || true
+          python3 .github/plasma-store/release-manifest.py dist existing/manifest.json
+          gh release upload kns-backend-524210 dist/manifest.json dist/kns-backend-*.so --clobber
