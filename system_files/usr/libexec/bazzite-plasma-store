@@ -588,10 +588,28 @@ def uninstall():
         print('Plasma Add-on Store is not installed.')
         return
     owned(path)
-    desktop = path.parent/'applications/org.bazzite.PlasmaAddonStore.desktop'
-    if desktop.exists() and 'X-Bazzite-PlasmaStore=true' in desktop.read_text():
-        desktop.unlink()
-    print('Launcher removed. Container, integration files, and all add-ons retained for reversible rollback.')
+    lock = acquire_lock(path)
+    try:
+        exists = subprocess.run(['podman', 'container', 'exists', NAME],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if exists.returncode not in (0, 1):
+            raise RuntimeError(f'Cannot check configured container: {exists.stderr.strip()}')
+        if exists.returncode == 0:
+            identity = path/'container-id'
+            if not identity.is_file() or identity.is_symlink():
+                raise RuntimeError('Configured container has no safe recorded identity; refusing to remove it')
+            info = json.loads(capture(['podman', 'inspect', NAME]))[0]
+            if info.get('Id') != identity.read_text().strip():
+                raise RuntimeError('Container identity changed; refusing to remove it')
+            if info.get('Config', {}).get('Labels', {}).get('manager') != 'distrobox':
+                raise RuntimeError('Configured container is not a Distrobox; refusing to remove it')
+            run(['distrobox', 'rm', '--force', '--name', NAME])
+        desktop = path.parent/'applications/org.bazzite.PlasmaAddonStore.desktop'
+        if desktop.exists() and 'X-Bazzite-PlasmaStore=true' in desktop.read_text():
+            desktop.unlink()
+    finally:
+        lock.close()
+    print('Launcher and configured container removed. Integration files and all add-ons retained.')
 
 if __name__ == '__main__':
     try:
