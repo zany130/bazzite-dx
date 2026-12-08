@@ -28,6 +28,42 @@ class StoreTests(unittest.TestCase):
             try:
                 with self.assertRaises(RuntimeError):s.acquire_lock(Path(tmp))
             finally:first.close()
+    def test_uninstall_removes_only_the_recorded_distrobox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/s.NAME
+            path.mkdir()
+            (path/'ownership').write_text(s.MARKER)
+            (path/'container-id').write_text('container-id')
+            desktop=Path(tmp)/'applications/org.bazzite.PlasmaAddonStore.desktop'
+            desktop.parent.mkdir()
+            desktop.write_text('X-Bazzite-PlasmaStore=true\n')
+            info={'Id':'container-id','Config':{'Labels':{'manager':'distrobox'}}}
+            with patch.object(s,'base',return_value=path), \
+                 patch.object(s.subprocess,'run',return_value=s.subprocess.CompletedProcess([],0)), \
+                 patch.object(s,'capture',return_value=json.dumps([info])), \
+                 patch.object(s,'run') as run:
+                s.uninstall()
+            run.assert_called_once_with(['distrobox','rm','--force','--name',s.NAME])
+            self.assertFalse(desktop.exists())
+
+    def test_uninstall_refuses_a_container_with_a_different_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/s.NAME
+            path.mkdir()
+            (path/'ownership').write_text(s.MARKER)
+            (path/'container-id').write_text('recorded-id')
+            desktop=Path(tmp)/'applications/org.bazzite.PlasmaAddonStore.desktop'
+            desktop.parent.mkdir()
+            desktop.write_text('X-Bazzite-PlasmaStore=true\n')
+            info={'Id':'different-id','Config':{'Labels':{'manager':'distrobox'}}}
+            with patch.object(s,'base',return_value=path), \
+                 patch.object(s.subprocess,'run',return_value=s.subprocess.CompletedProcess([],0)), \
+                 patch.object(s,'capture',return_value=json.dumps([info])), \
+                 patch.object(s,'run') as run:
+                with self.assertRaisesRegex(RuntimeError,'Container identity changed'):
+                    s.uninstall()
+            run.assert_not_called()
+            self.assertTrue(desktop.exists())
     def test_reject_unreviewed_command(self):
         for key in ['InstallationCommand','UninstallCommand','AdoptionCommand']:
             with self.assertRaises(RuntimeError):
