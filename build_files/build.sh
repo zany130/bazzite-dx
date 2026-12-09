@@ -43,7 +43,7 @@ COCKPIT_BTRFS_MANAGER_VERSION="v1.0.1"
 COCKPIT_BTRFS_MANAGER_SHA256="d0794a6f2a7be39327fd452fbe5b125b399598032d5e6b96bdc2eaf063cf5031"
 
 # renovate: datasource=github-releases depName=realmcuser/cockpit-nspawn versioning=loose
-COCKPIT_NSPAWN_VERSION="v1.0.0-83"
+COCKPIT_NSPAWN_VERSION="v1.0.0-84"
 # SHA256 is NOT auto-updated by Renovate; update manually when COCKPIT_NSPAWN_VERSION changes.
 COCKPIT_NSPAWN_SHA256="cd4e8bb057ae0c7dc806570fbe9ec34c15dcee43f2385e40cbc7cd95550ca1f4"
 
