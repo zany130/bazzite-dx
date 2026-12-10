@@ -1,0 +1,13 @@
+#!/usr/bin/bash
+
+set -e
+
+if [[ "${1:-}" == "--confirm" ]]; then
+    zenity --question --default-cancel \
+        --title="Return to Gaming Mode?" \
+        --text="Switching to Gaming Mode will close your desktop session and all open applications. Any unsaved work may be lost." \
+        --cancel-label="Cancel" \
+        --ok-label="Return to Gaming Mode"
+fi
+
+exec steamosctl switch-to-game-mode
