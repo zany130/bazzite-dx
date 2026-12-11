@@ -51,6 +51,25 @@ def bash_array(text, name):
 
 
 class BuildLayoutTest(unittest.TestCase):
+    def test_deferred_boot_services(self):
+        services = read("stages/08-services.sh")
+        self.assertLess(
+            services.index("systemctl disable docker.service\n"),
+            services.index("systemctl enable docker.socket docker-delayed.timer\n"),
+        )
+        self.assertNotIn("systemctl mask docker.service", services)
+        units = ROOT / "system_files/usr/lib/systemd/system"
+        for timer, unit in (
+            ("docker-delayed.timer", "docker.service"),
+            ("beacon-healthchecks-lifecycle.timer", "beacon-healthchecks-lifecycle.service"),
+        ):
+            config = (units / timer).read_text()
+            self.assertIn("OnBootSec=30s\n", config)
+            self.assertIn("AccuracySec=1s\n", config)
+            self.assertIn(f"Unit={unit}\n", config)
+            self.assertIn("WantedBy=timers.target\n", config)
+        self.assertNotIn("enable beacon-healthchecks-lifecycle.timer", services)
+
     def test_build_sh_runs_stages_in_order(self):
         operations = re.findall(
             r'^(?:source|bash) "\$\{BUILD_ROOT\}/([^"]+)"',

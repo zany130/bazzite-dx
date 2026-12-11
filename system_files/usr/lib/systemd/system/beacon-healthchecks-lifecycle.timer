@@ -1,0 +1,10 @@
+[Unit]
+Description=Deferred Bazzite Beacon healthchecks lifecycle
+
+[Timer]
+OnBootSec=30s
+AccuracySec=1s
+Unit=beacon-healthchecks-lifecycle.service
+
+[Install]
+WantedBy=timers.target

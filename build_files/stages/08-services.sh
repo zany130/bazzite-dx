@@ -30,8 +30,11 @@ chmod 0755 /usr/libexec/bazzite-dx-refind-seed /usr/libexec/bazzite-dx-refind-sy
 systemctl --global enable bazzite-dx-user-setup.service
 systemctl enable bazzite-dx-system-setup.service
 
-# Requires docker-ce from Stage 03.
-systemctl enable docker.socket
+# Requires docker-ce from Stage 03. Keep on-demand activation available, but
+# do not pull the daemon (and network-online.target) into multi-user.target.
+# A timer also starts it automatically for unattended restart-policy containers.
+systemctl disable docker.service
+systemctl enable docker.socket docker-delayed.timer
 # podman.socket is part of the Deck base. podman-machine is installed in Stage 03.
 systemctl enable podman.socket
 # Requires libvirt from Stage 03.

@@ -54,6 +54,40 @@ Kate, KWrite, and KFind are removed by the build. The repository also includes V
 
 Docker, Podman, and the modular libvirt sockets are enabled during the build. Deck provides the Cockpit container, host bridge, and NetworkManager, Podman, system, files, and storage pages. Stage 06 adds Machines, OSTree, and the custom pages. The 45Drives benchmark pulls in Fedora's native web server. The image preserves Deck's container-launching service for `ujust cockpit` and masks the native `cockpit.socket`. Container login requires SSH on the host.
 
+Docker's socket is available immediately; the daemon starts on demand or about
+30 seconds after kernel boot, whichever happens first. Its existing network
+readiness and container restart policies are unchanged. The image disables
+unconditional daemon activation at build time, rather than masking the service.
+Existing installations may retain local `/etc` enablement or overrides; to adopt
+the new default after updating the image, run:
+
+```bash
+sudo systemctl disable docker.service
+sudo systemctl enable docker.socket docker-delayed.timer
+```
+
+These commands affect future boots and do not stop running containers. To opt
+back into immediate daemon startup, disable `docker-delayed.timer` and enable
+`docker.service`. Other services (including Greenboot) may still wait for the
+network, and clients using the socket can start Docker early.
+
+For separately installed Bazzite Beacon healthchecks, the image provides an
+**opt-in** timer for `beacon-healthchecks-lifecycle.service`. Only enable it if
+that system service already exists; the image does not install Beacon or its
+credentials. To move an existing boot-enabled lifecycle service off the initial
+boot transaction:
+
+```bash
+systemctl cat beacon-healthchecks-lifecycle.service
+sudo systemctl disable beacon-healthchecks-lifecycle.service
+sudo systemctl enable beacon-healthchecks-lifecycle.timer
+```
+
+The timer resumes healthchecks about 30 seconds after kernel boot and leaves the
+service's shutdown behavior intact once it has started. A shutdown before the
+first activation will not run that service's stop hook. To revert, disable the
+timer and re-enable the service. Existing local timer overrides take precedence.
+
 The image also ships virtualization setup helpers:
 
 ```bash

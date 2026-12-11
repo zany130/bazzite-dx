@@ -1,0 +1,10 @@
+[Unit]
+Description=Deferred Docker startup
+
+[Timer]
+OnBootSec=30s
+AccuracySec=1s
+Unit=docker.service
+
+[Install]
+WantedBy=timers.target
