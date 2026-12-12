@@ -17,5 +17,4 @@ Restart=no
 # Hard cap: covers startup script's 90 s bounded retry budget plus command overhead
 TimeoutStartSec=120
 
-[Install]
-WantedBy=multi-user.target
+# Activated by LG_Buddy.timer; do not enable directly at boot.
