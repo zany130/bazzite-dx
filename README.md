@@ -201,17 +201,37 @@ The relevant files are:
 | `/usr/libexec/LG_Buddy_Shutdown` | Shutdown commands and username |
 | `/usr/lib/systemd/system-sleep/lg-buddy-sleep` | Sleep/wake commands, username, and TV input |
 | `/etc/systemd/system/LG_Buddy.service` | Service user, group, and script paths |
+| `/etc/systemd/system/LG_Buddy.timer` | Non-blocking boot activation |
 
 For a custom build, update these files under [`system_files/`](system_files/) to match your account and TV. Files under `/usr` are image-managed; they are not ordinary editable configuration files on the running system.
 
-The boot/shutdown service is not enabled by the build. Once alga is installed, paired, and the paths and account settings match your system, enable it with:
+The boot/shutdown integration is not enabled by the build. The timer starts the service once per boot, as soon as possible, without making the main boot targets wait for TV startup retries. The service still waits for the network and retains its bounded startup timeout and shutdown handler.
+
+Once alga is installed, paired, and the paths and account settings match your system, enable the timer with:
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now LG_Buddy.service
+sudo systemctl enable --now LG_Buddy.timer
 ```
 
-The sleep hook is installed independently of the service and can run whenever its expected alga executable exists. Disabling the service alone does not disable that hook.
+**Migrating an existing installation:** After booting into the updated image, remove the old direct service enablement and enable the timer instead. This is a one-time migration for users who already opted in; it does not stop the currently active service or turn off the TV. The first boot into the updated image may still block on the old enablement.
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl disable LG_Buddy.service
+sudo systemctl enable --now LG_Buddy.timer
+```
+
+The timer should be enabled and the service should be static (not directly enabled). After rebooting, check the boot critical path and service logs:
+
+```bash
+systemctl is-enabled LG_Buddy.timer
+systemctl is-enabled LG_Buddy.service
+systemd-analyze critical-chain
+journalctl -b -u LG_Buddy.service -o short-monotonic
+```
+
+To opt out of future automatic boot activation, use `sudo systemctl disable --now LG_Buddy.timer`. This does not stop an already active service; stopping that service explicitly runs its TV shutdown handler. The sleep hook is installed independently and can run whenever its expected alga executable exists. Disabling the timer does not disable that hook.
 
 Logs are available with:
 
