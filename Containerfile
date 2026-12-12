@@ -49,6 +49,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     chmod 0755 /usr/local/sbin/reset-video-port && \
     chmod 0644 /etc/systemd/system/beep-startup.service && \
     # Mark binaries as executable
+    chmod +x /usr/bin/return-to-gamemode && \
     chmod +x /usr/lib/systemd/system-sleep/lg-buddy-sleep && \
     chmod +x /usr/libexec/LG_Buddy_Startup && \
     chmod +x /usr/libexec/LG_Buddy_Shutdown && \
