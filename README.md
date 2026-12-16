@@ -299,6 +299,11 @@ With `just`, Podman, and `jq` installed, build from the repository root:
 just build
 ```
 
+For smaller image layers, run `just rechunk` after building to rechunk with
+[Chunkah](https://github.com/coreos/chunkah). Publishing builds do this
+automatically; pull-request builds skip rechunking. The legacy
+`just ostree-rechunk` recipe remains available.
+
 Use `just --list` to see the available build and disk-image commands. When making your own fork, update the image metadata and publishing configuration, and configure `SIGNING_SECRET` for the signing step. See the upstream template for the full setup guide.
 
 The build locks Qt 6 and Plasma packages during customization and selectively enables third-party repositories for package installation to reduce unintended changes to the base desktop stack.
