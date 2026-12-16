@@ -11,7 +11,7 @@ PUBLISH_IF = (
     "&& github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
 )
 PR_SKIPPED = {
-    "Rechunk with rpm-ostree",
+    "Rechunk with Chunkah",
     "Generate Build Tags",
     "Tag Image",
 }
@@ -70,6 +70,11 @@ class PullRequestBuildWorkflowTest(unittest.TestCase):
                 "github.event_name != 'pull_request'",
                 name,
             )
+
+    def test_publishing_rechunks_the_built_image_with_chunkah(self):
+        body = "\n".join(self.by_name["Rechunk with Chunkah"]["body"])
+        self.assertIn("just rechunk \\\n            ${IMAGE_NAME} \\\n            ${DEFAULT_TAG}", body)
+        self.assertNotIn("just ostree-rechunk", self.text)
 
     def test_main_still_publishes_and_signs(self):
         for name in PUBLISH_STEPS:
