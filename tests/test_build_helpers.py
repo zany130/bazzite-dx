@@ -34,7 +34,17 @@ class BuildHelpersTest(unittest.TestCase):
                     set -euo pipefail
                     case "$1" in
                         -qa) printf '%s\\n' "${RPM_MOCK_PACKAGES:?}" ;;
-                        -ql) printf '%s\\n' "${RPM_MOCK_FILES:?}" ;;
+                        -ql)
+                            case "$2" in
+                                cockpit-btrfs-manager-1.0.1-1.x86_64)
+                                    printf '%s\\n' "${RPM_MOCK_FILES:?}"
+                                    ;;
+                                cockpit-btrfs-manager-1.0.1-1.i686)
+                                    printf '%s\\n' "${RPM_MOCK_FILE_I686:?}"
+                                    ;;
+                                *) exit 2 ;;
+                            esac
+                            ;;
                         -e) printf 'rpm %s\\n' "$*" >> "${COMMAND_LOG:?}" ;;
                         *) exit 2 ;;
                     esac
@@ -54,15 +64,19 @@ class BuildHelpersTest(unittest.TestCase):
                     "PATH": f"{bindir}{os.pathsep}{env.get('PATH', '')}",
                     "COMMAND_LOG": str(log_path),
                     "RPM_MOCK_PACKAGES": (
-                        "cockpit-btrfs-manager\t6\t(none)\n"
-                        "fedora-package\t6\t1024\n"
-                        "legacy-package\t4\t(none)"
+                        "cockpit-btrfs-manager-1.0.1-1.x86_64\t6\t(none)\n"
+                        "cockpit-btrfs-manager-1.0.1-1.i686\t6\t(none)\n"
+                        "fedora-package-1-1.x86_64\t6\t1024\n"
+                        "legacy-package-1-1.x86_64\t4\t(none)"
                     ),
                     "RPM_MOCK_FILES": "\n".join(
                         (str(package_file), str(package_dir), str(package_link))
                     ),
+                    "RPM_MOCK_FILE_I686": str(root / "package-file-i686"),
                 }
             )
+            package_file_i686 = root / "package-file-i686"
+            package_file_i686.write_text("i686 package content")
             script = (
                 f'set -euo pipefail\nsource "{COMMON}"\n'
                 "prepare_rpm_database_for_chunkah\n"
@@ -76,12 +90,19 @@ class BuildHelpersTest(unittest.TestCase):
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Preparing RPM v6 package cockpit-btrfs-manager", result.stdout)
+            self.assertIn(
+                "Preparing RPM v6 package cockpit-btrfs-manager-1.0.1-1.x86_64",
+                result.stdout,
+            )
             self.assertEqual(
                 log_path.read_text().splitlines(),
                 [
-                    f"setfattr -n user.component -v rpm/cockpit-btrfs-manager {package_file}",
-                    "rpm -e --justdb --nodeps cockpit-btrfs-manager",
+                    "setfattr -n user.component -v "
+                    f"rpm/cockpit-btrfs-manager-1.0.1-1.x86_64 {package_file}",
+                    "rpm -e --justdb --nodeps cockpit-btrfs-manager-1.0.1-1.x86_64",
+                    "setfattr -n user.component -v "
+                    f"rpm/cockpit-btrfs-manager-1.0.1-1.i686 {package_file_i686}",
+                    "rpm -e --justdb --nodeps cockpit-btrfs-manager-1.0.1-1.i686",
                 ],
             )
 
@@ -98,7 +119,7 @@ class BuildHelpersTest(unittest.TestCase):
                     """\
                     #!/bin/bash
                     case "$1" in
-                        -qa) printf 'cockpit-btrfs-manager\\t6\\t(none)\\n' ;;
+                        -qa) printf 'cockpit-btrfs-manager-1.0.1-1.x86_64\\t6\\t(none)\\n' ;;
                         -ql) printf '%s\\n' "${RPM_MOCK_FILE:?}" ;;
                         -e) printf 'rpm %s\\n' "$*" >> "${COMMAND_LOG:?}" ;;
                         *) exit 2 ;;
@@ -153,15 +174,19 @@ class BuildHelpersTest(unittest.TestCase):
                     case "$1" in
                         -qa)
                             if command -v setfattr >/dev/null 2>&1; then
-                                printf 'cockpit-btrfs-manager\\t6\\t(none)\\nattr\\t6\\t(none)\\n'
+                                printf 'cockpit-btrfs-manager-1.0.1-1.x86_64\\t6\\t(none)\\nattr-2.5.2-5.fc45.x86_64\\t6\\t(none)\\n'
                             else
-                                printf 'cockpit-btrfs-manager\\t6\\t(none)\\n'
+                                printf 'cockpit-btrfs-manager-1.0.1-1.x86_64\\t6\\t(none)\\n'
                             fi
                             ;;
                         -ql)
                             case "$2" in
-                                cockpit-btrfs-manager) printf '%s\\n' "${PACKAGE_FILE:?}" ;;
-                                attr) printf '%s\\n' "${ATTR_FILE:?}" ;;
+                                cockpit-btrfs-manager-1.0.1-1.x86_64)
+                                    printf '%s\\n' "${PACKAGE_FILE:?}"
+                                    ;;
+                                attr-2.5.2-5.fc45.x86_64)
+                                    printf '%s\\n' "${ATTR_FILE:?}"
+                                    ;;
                                 *) exit 2 ;;
                             esac
                             ;;
@@ -216,10 +241,12 @@ class BuildHelpersTest(unittest.TestCase):
                 log_path.read_text().splitlines(),
                 [
                     "dnf5 install -y attr",
-                    f"setfattr -n user.component -v rpm/cockpit-btrfs-manager {package_file}",
-                    "rpm -e --justdb --nodeps cockpit-btrfs-manager",
-                    f"setfattr -n user.component -v rpm/attr {attr_file}",
-                    "rpm -e --justdb --nodeps attr",
+                    "setfattr -n user.component -v "
+                    f"rpm/cockpit-btrfs-manager-1.0.1-1.x86_64 {package_file}",
+                    "rpm -e --justdb --nodeps cockpit-btrfs-manager-1.0.1-1.x86_64",
+                    "setfattr -n user.component -v "
+                    f"rpm/attr-2.5.2-5.fc45.x86_64 {attr_file}",
+                    "rpm -e --justdb --nodeps attr-2.5.2-5.fc45.x86_64",
                 ],
             )
 

@@ -46,13 +46,13 @@ install_pinned_rpm() {
 prepare_rpm_database_for_chunkah() {
     local packages package package_files package_file files_marked
 
-    packages="$(rpm -qa --qf '%{NAME}\t%{RPMFORMAT}\t%{SIZE}\n' |
+    packages="$(rpm -qa --qf '%{NEVRA}\t%{RPMFORMAT}\t%{SIZE}\n' |
         awk -F '\t' '$2 == "6" && $3 == "(none)" { print $1 }')"
     [[ -n "${packages}" ]] || return 0
 
     if ! command -v setfattr >/dev/null 2>&1; then
         dnf5 install -y attr
-        packages="$(rpm -qa --qf '%{NAME}\t%{RPMFORMAT}\t%{SIZE}\n' |
+        packages="$(rpm -qa --qf '%{NEVRA}\t%{RPMFORMAT}\t%{SIZE}\n' |
             awk -F '\t' '$2 == "6" && $3 == "(none)" { print $1 }')"
     fi
     [[ -n "${packages}" ]] || return 0
