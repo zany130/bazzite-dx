@@ -4,7 +4,7 @@ COPY build_files /
 COPY system_files /system_files
 
 # Base Image
-FROM ghcr.io/ublue-os/bazzite-deck:stable@sha256:4df55cd9880fd67a7658521e4ca8c0aca0fa976cbe47f02cb42286e5e57effcd
+FROM ghcr.io/ublue-os/bazzite-deck:stable@sha256:faa4a69aaea99bf28ae8cb632db77a86e8f77a9f7cfa09e9307214d17b7e0a2e
 
 COPY --from=ctx /system_files /
 
