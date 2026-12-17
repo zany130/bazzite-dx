@@ -15,7 +15,7 @@ PUBLISH_IF = (
     "&& github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
 )
 PR_SKIPPED = {
-    "Rechunk with Chunkah",
+    "Rechunk image",
     "Generate Build Tags",
     "Tag Image",
 }
@@ -75,35 +75,42 @@ class PullRequestBuildWorkflowTest(unittest.TestCase):
                 name,
             )
 
-    def test_publishing_rechunks_the_built_image_with_chunkah(self):
-        body = "\n".join(self.by_name["Rechunk with Chunkah"]["body"])
+    def test_publishing_rechunks_the_built_image_with_rpm_ostree(self):
+        body = "\n".join(self.by_name["Rechunk image"]["body"])
         self.assertIn('just rechunk \\\n            "${IMAGE_NAME}" \\\n            "${DEFAULT_TAG}"', body)
-        self.assertNotIn("just ostree-rechunk", self.text)
+        self.assertNotIn("just chunkah-rechunk", body)
 
-    def test_rechunk_failure_warns_and_keeps_original_image(self):
-        body = self.by_name["Rechunk with Chunkah"]["body"]
+    def test_rechunk_failure_fails_the_workflow_step(self):
+        body = self.by_name["Rechunk image"]["body"]
         script = textwrap.dedent("\n".join(body[body.index("        run: |") + 1:]))
         with tempfile.TemporaryDirectory() as tmp:
             just = Path(tmp) / "just"
-            just.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS_FILE"\nexit "$JUST_STATUS"\n')
+            just.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS_FILE"\nexit 1\n')
             just.chmod(0o755)
-            for status in ("0", "1"):
-                env = os.environ.copy()
-                env.update(
-                    PATH=f"{tmp}{os.pathsep}{env['PATH']}",
-                    IMAGE_NAME="test-image",
-                    DEFAULT_TAG="stable",
-                    ARGS_FILE=f"{tmp}/args",
-                    JUST_STATUS=status,
-                )
-                result = subprocess.run(
-                    ["bash", "-eo", "pipefail", "-c", script],
-                    env=env, text=True, capture_output=True, check=False,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(Path(env["ARGS_FILE"]).read_text().splitlines(),
-                                 ["rechunk", "test-image", "stable"])
-                self.assertEqual("::warning::" in result.stdout, status == "1")
+            env = os.environ.copy()
+            env.update(
+                PATH=f"{tmp}{os.pathsep}{env['PATH']}",
+                IMAGE_NAME="test-image",
+                DEFAULT_TAG="stable",
+                ARGS_FILE=f"{tmp}/args",
+            )
+            result = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", script],
+                env=env, text=True, capture_output=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                Path(env["ARGS_FILE"]).read_text().splitlines(),
+                ["rechunk", "test-image", "stable"],
+            )
+
+    def test_default_rechunk_recipe_uses_rpm_ostree(self):
+        justfile = (WORKFLOW.parents[2] / "Justfile").read_text()
+        recipe = justfile.split("\nrechunk $target_image=", 1)[1].split(
+            "\n# ", 1
+        )[0]
+        self.assertIn("compose build-chunked-oci", recipe)
+        self.assertNotIn("chunkah", recipe)
 
     def test_main_still_publishes_and_signs(self):
         for name in PUBLISH_STEPS:

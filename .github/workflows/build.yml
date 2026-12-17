@@ -108,17 +108,14 @@ jobs:
             ${IMAGE_NAME} \
             ${DEFAULT_TAG}
 
-      # Chunkah can fail on RPM v6 metadata: https://github.com/coreos/chunkah/issues/189
-      # The original image has already passed bootc container lint.
-      - name: Rechunk with Chunkah
+      # Use rpm-ostree's native rechunker; Chunkah 0.7.1 cannot parse RPM v6 metadata.
+      - name: Rechunk image
         id: rechunk
         if: github.event_name != 'pull_request'
         run: |
-          if ! just rechunk \
+          just rechunk \
             "${IMAGE_NAME}" \
-            "${DEFAULT_TAG}"; then
-            echo "::warning::Chunkah failed; using the original, un-rechunked image."
-          fi
+            "${DEFAULT_TAG}"
 
       - name: Generate Build Tags
         id: gen-build-tags
