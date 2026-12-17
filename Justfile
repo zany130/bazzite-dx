@@ -147,7 +147,7 @@ rechunk $target_image=image_name $tag=default_tag:
 
     echo "RPM v6 packages and packages without SIZE metadata (Chunkah compatibility candidates):"
     podman run --rm \
-      --mount=type=image,src="${target_image}:${tag}",target=/chunkah,ro \
+      --mount=type=image,src="${target_image}:${tag}",target=/chunkah \
       --entrypoint rpm \
       "${target_image}:${tag}" \
       --root /chunkah -qa \

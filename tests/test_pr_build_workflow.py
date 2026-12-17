@@ -111,6 +111,11 @@ class PullRequestBuildWorkflowTest(unittest.TestCase):
         )[0]
         self.assertIn("quay.io/coreos/chunkah:latest", recipe)
         self.assertIn("awk -F '\\t' '$3 == \"6\" || $4 == \"(none)\"'", recipe)
+        self.assertIn(
+            '--mount=type=image,src="${target_image}:${tag}",target=/chunkah',
+            recipe,
+        )
+        self.assertNotIn("target=/chunkah,ro", recipe)
         self.assertNotIn("compose build-chunked-oci", recipe)
 
     def test_main_still_publishes_and_signs(self):
