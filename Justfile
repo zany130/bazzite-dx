@@ -132,7 +132,8 @@ rechunk $target_image=image_name $tag=default_tag:
 
     set -xeuo pipefail
 
-    # TODO: pin chunkah image to hash once mature enough
+    # Temporary RPM v6 query-format workaround (coreos/chunkah#189).
+    # Keep the shim confined to the chunker, not the bootable image.
     # You may run into space issues on github runners as we are making a
     # complete copy of the image, which likely has no shared layers, unless your
     # base image is also using chunkah
@@ -149,7 +150,9 @@ rechunk $target_image=image_name $tag=default_tag:
       --mount=type=image,src="${target_image}:${tag}",target=/chunkah \
       -v "${CHUNKAH_CONFIG_FILE}:/chunkah-config.json:ro,Z" \
       -v "${CHUNKAH_OUTPUT_DIR}:/run/out:Z" \
-      quay.io/coreos/chunkah:latest \
+      -v "${PWD}/.github/scripts/chunkah-rpm:/usr/local/bin/rpm:ro,Z" \
+      --env PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+      quay.io/coreos/chunkah:v0.7.1 \
       build \
       --verbose \
       --compressed \
