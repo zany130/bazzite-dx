@@ -134,6 +134,95 @@ class BuildHelpersTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(log_path.exists())
 
+    def test_prepare_rpm_database_for_chunkah_rescans_after_installing_attr(self):
+        with tempfile_dir() as root:
+            bindir = root / "bin"
+            bindir.mkdir()
+            package_file = root / "package-file"
+            package_file.write_text("package content")
+            attr_file = root / "attr-file"
+            attr_file.write_text("attr content")
+            log_path = root / "commands.log"
+
+            rpm = bindir / "rpm"
+            rpm.write_text(
+                textwrap.dedent(
+                    """\
+                    #!/bin/bash
+                    set -euo pipefail
+                    case "$1" in
+                        -qa)
+                            if command -v setfattr >/dev/null 2>&1; then
+                                printf 'cockpit-btrfs-manager\\t6\\t(none)\\nattr\\t6\\t(none)\\n'
+                            else
+                                printf 'cockpit-btrfs-manager\\t6\\t(none)\\n'
+                            fi
+                            ;;
+                        -ql)
+                            case "$2" in
+                                cockpit-btrfs-manager) printf '%s\\n' "${PACKAGE_FILE:?}" ;;
+                                attr) printf '%s\\n' "${ATTR_FILE:?}" ;;
+                                *) exit 2 ;;
+                            esac
+                            ;;
+                        -e) printf 'rpm %s\\n' "$*" >> "${COMMAND_LOG:?}" ;;
+                        *) exit 2 ;;
+                    esac
+                    """
+                )
+            )
+            dnf5 = bindir / "dnf5"
+            dnf5.write_text(
+                textwrap.dedent(
+                    """\
+                    #!/bin/bash
+                    set -euo pipefail
+                    printf 'dnf5 %s\\n' "$*" >> "${COMMAND_LOG:?}"
+                    printf '%s\\n' \
+                        '#!/bin/bash' \
+                        'printf "setfattr %s\\\\n" "$*" >> "${COMMAND_LOG:?}"' \
+                        > "${BIN_DIR:?}/setfattr"
+                    chmod +x "${BIN_DIR}/setfattr"
+                    """
+                )
+            )
+            for command in (rpm, dnf5):
+                command.chmod(command.stat().st_mode | stat.S_IEXEC)
+
+            env = os.environ.copy()
+            env.update(
+                {
+                    "PATH": f"{bindir}{os.pathsep}{env.get('PATH', '')}",
+                    "BIN_DIR": str(bindir),
+                    "COMMAND_LOG": str(log_path),
+                    "PACKAGE_FILE": str(package_file),
+                    "ATTR_FILE": str(attr_file),
+                }
+            )
+            script = (
+                f'set -euo pipefail\nsource "{COMMON}"\n'
+                "prepare_rpm_database_for_chunkah\n"
+            )
+            result = subprocess.run(
+                ["bash", "-c", script],
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                log_path.read_text().splitlines(),
+                [
+                    "dnf5 install -y attr",
+                    f"setfattr -n user.component -v rpm/cockpit-btrfs-manager {package_file}",
+                    "rpm -e --justdb --nodeps cockpit-btrfs-manager",
+                    f"setfattr -n user.component -v rpm/attr {attr_file}",
+                    "rpm -e --justdb --nodeps attr",
+                ],
+            )
+
     def test_loose_rpm_version_pads_two_component_tags(self):
         script = f'source "{COMMON}"\nloose_rpm_version "$1"\n'
         for version, expected in {

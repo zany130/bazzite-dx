@@ -52,7 +52,10 @@ prepare_rpm_database_for_chunkah() {
 
     if ! command -v setfattr >/dev/null 2>&1; then
         dnf5 install -y attr
+        packages="$(rpm -qa --qf '%{NAME}\t%{RPMFORMAT}\t%{SIZE}\n' |
+            awk -F '\t' '$2 == "6" && $3 == "(none)" { print $1 }')"
     fi
+    [[ -n "${packages}" ]] || return 0
     if ! command -v setfattr >/dev/null 2>&1; then
         echo "ERROR: setfattr is required to prepare RPM v6 packages for Chunkah." >&2
         return 1
