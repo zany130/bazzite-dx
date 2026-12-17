@@ -1,5 +1,9 @@
 """Pull-request build steps stay validating without publish work."""
 
+import os
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -73,8 +77,33 @@ class PullRequestBuildWorkflowTest(unittest.TestCase):
 
     def test_publishing_rechunks_the_built_image_with_chunkah(self):
         body = "\n".join(self.by_name["Rechunk with Chunkah"]["body"])
-        self.assertIn("just rechunk \\\n            ${IMAGE_NAME} \\\n            ${DEFAULT_TAG}", body)
+        self.assertIn('just rechunk \\\n            "${IMAGE_NAME}" \\\n            "${DEFAULT_TAG}"', body)
         self.assertNotIn("just ostree-rechunk", self.text)
+
+    def test_rechunk_failure_warns_and_keeps_original_image(self):
+        body = self.by_name["Rechunk with Chunkah"]["body"]
+        script = textwrap.dedent("\n".join(body[body.index("        run: |") + 1:]))
+        with tempfile.TemporaryDirectory() as tmp:
+            just = Path(tmp) / "just"
+            just.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS_FILE"\nexit "$JUST_STATUS"\n')
+            just.chmod(0o755)
+            for status in ("0", "1"):
+                env = os.environ.copy()
+                env.update(
+                    PATH=f"{tmp}{os.pathsep}{env['PATH']}",
+                    IMAGE_NAME="test-image",
+                    DEFAULT_TAG="stable",
+                    ARGS_FILE=f"{tmp}/args",
+                    JUST_STATUS=status,
+                )
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", script],
+                    env=env, text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(Path(env["ARGS_FILE"]).read_text().splitlines(),
+                                 ["rechunk", "test-image", "stable"])
+                self.assertEqual("::warning::" in result.stdout, status == "1")
 
     def test_main_still_publishes_and_signs(self):
         for name in PUBLISH_STEPS:
