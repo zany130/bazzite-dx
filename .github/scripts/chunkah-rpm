@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Temporary compatibility shim for Chunkah 0.7.1 / rpm-qa 0.3.1:
+# https://github.com/coreos/chunkah/issues/189
+# RPM's LONGSIZE and LONGFILESIZES extensions also read legacy 32-bit metadata.
+# Keep the query's field count unchanged, and never modify the target RPM DB.
+set -euo pipefail
+
+args=("$@")
+for ((i = 1; i < ${#args[@]}; i++)); do
+    if [[ "${args[i-1]}" == --queryformat &&
+          "${args[i]}" == '@@PKG@@'* && "${args[i]}" == *'@@FILE@@'* ]]; then
+        args[i]="${args[i]//'%{SIZE}'/'%{LONGSIZE}'}"
+        args[i]="${args[i]//'%{FILESIZES}'/'%{LONGFILESIZES}'}"
+    fi
+done
+
+exec /usr/bin/rpm "${args[@]}"
