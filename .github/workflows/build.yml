@@ -108,8 +108,8 @@ jobs:
             ${IMAGE_NAME} \
             ${DEFAULT_TAG}
 
-      # Use rpm-ostree's native rechunker; Chunkah 0.7.1 cannot parse RPM v6 metadata.
-      - name: Rechunk image
+      # https://github.com/coreos/chunkah for more info
+      - name: Rechunk with Chunkah
         id: rechunk
         if: github.event_name != 'pull_request'
         run: |

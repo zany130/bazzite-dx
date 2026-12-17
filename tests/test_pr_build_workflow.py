@@ -15,7 +15,7 @@ PUBLISH_IF = (
     "&& github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
 )
 PR_SKIPPED = {
-    "Rechunk image",
+    "Rechunk with Chunkah",
     "Generate Build Tags",
     "Tag Image",
 }
@@ -75,13 +75,13 @@ class PullRequestBuildWorkflowTest(unittest.TestCase):
                 name,
             )
 
-    def test_publishing_rechunks_the_built_image_with_rpm_ostree(self):
-        body = "\n".join(self.by_name["Rechunk image"]["body"])
+    def test_publishing_rechunks_the_built_image_with_chunkah(self):
+        body = "\n".join(self.by_name["Rechunk with Chunkah"]["body"])
         self.assertIn('just rechunk \\\n            "${IMAGE_NAME}" \\\n            "${DEFAULT_TAG}"', body)
-        self.assertNotIn("just chunkah-rechunk", body)
+        self.assertNotIn("just ostree-rechunk", body)
 
     def test_rechunk_failure_fails_the_workflow_step(self):
-        body = self.by_name["Rechunk image"]["body"]
+        body = self.by_name["Rechunk with Chunkah"]["body"]
         script = textwrap.dedent("\n".join(body[body.index("        run: |") + 1:]))
         with tempfile.TemporaryDirectory() as tmp:
             just = Path(tmp) / "just"
@@ -104,13 +104,14 @@ class PullRequestBuildWorkflowTest(unittest.TestCase):
                 ["rechunk", "test-image", "stable"],
             )
 
-    def test_default_rechunk_recipe_uses_rpm_ostree(self):
+    def test_default_rechunk_recipe_uses_chunkah_and_reports_rpm6_candidates(self):
         justfile = (WORKFLOW.parents[2] / "Justfile").read_text()
         recipe = justfile.split("\nrechunk $target_image=", 1)[1].split(
             "\n# ", 1
         )[0]
-        self.assertIn("compose build-chunked-oci", recipe)
-        self.assertNotIn("chunkah", recipe)
+        self.assertIn("quay.io/coreos/chunkah:latest", recipe)
+        self.assertIn("awk -F '\\t' '$3 == \"6\" || $4 == \"(none)\"'", recipe)
+        self.assertNotIn("compose build-chunked-oci", recipe)
 
     def test_main_still_publishes_and_signs(self):
         for name in PUBLISH_STEPS:

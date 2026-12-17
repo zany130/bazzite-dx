@@ -127,7 +127,7 @@ build $target_image=image_name $tag=default_tag:
     podman build "${PODMAN_BUILD_ARGS[@]}" .
 
 # Split the image with Chunkah.
-chunkah-rechunk $target_image=image_name $tag=default_tag:
+rechunk $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
 
     set -xeuo pipefail
@@ -144,6 +144,15 @@ chunkah-rechunk $target_image=image_name $tag=default_tag:
 
     trap 'rm -f "${CHUNKAH_CONFIG_FILE}"; rm -rf "${CHUNKAH_OUTPUT_DIR}"' EXIT
     podman inspect "${target_image}:${tag}" > "${CHUNKAH_CONFIG_FILE}"
+
+    echo "RPM v6 packages and packages without SIZE metadata (Chunkah compatibility candidates):"
+    podman run --rm \
+      --mount=type=image,src="${target_image}:${tag}",target=/chunkah,ro \
+      --entrypoint rpm \
+      "${target_image}:${tag}" \
+      --root /chunkah -qa \
+      --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{RPMFORMAT}\t%{SIZE}\t%{LONGSIZE}\n' \
+      | awk -F '\t' '$3 == "6" || $4 == "(none)"'
 
     podman run --rm \
       --mount=type=image,src="${target_image}:${tag}",target=/chunkah \
@@ -162,8 +171,8 @@ chunkah-rechunk $target_image=image_name $tag=default_tag:
     CHUNKED_IMAGE="$(podman pull "oci:${CHUNKAH_OUTPUT_DIR}/chunked")"
     podman tag "${CHUNKED_IMAGE}" "${target_image}:${tag}"
 
-# Split the image for smaller updates.
-rechunk $target_image=image_name $tag=default_tag:
+# Split the image for smaller updates (legacy rpm-ostree implementation).
+ostree-rechunk $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
 
     set -xeuo pipefail
