@@ -69,6 +69,14 @@ class BuildLayoutTest(unittest.TestCase):
         self.assertIn("/ctx/build.sh", CONTAINERFILE.read_text())
         self.assertNotIn("/ctx/stages", CONTAINERFILE.read_text())
 
+    def test_chunkah_rpm_compatibility_runs_after_package_stages(self):
+        text = BUILD.read_text()
+        services_stage = 'source "${BUILD_ROOT}/stages/08-services.sh"'
+        compatibility_step = "prepare_rpm_database_for_chunkah"
+        self.assertIn(services_stage, text)
+        self.assertIn(compatibility_step, text)
+        self.assertLess(text.index(services_stage), text.index(compatibility_step))
+
     def test_dx_package_stage_is_in_upstream_sync(self):
         config = json.loads(UPSTREAM_SYNC.read_text())
         entries = [

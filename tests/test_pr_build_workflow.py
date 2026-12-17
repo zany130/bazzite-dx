@@ -104,13 +104,15 @@ class PullRequestBuildWorkflowTest(unittest.TestCase):
                 ["rechunk", "test-image", "stable"],
             )
 
-    def test_default_rechunk_recipe_uses_chunkah_and_reports_rpm6_candidates(self):
+    def test_default_rechunk_recipe_uses_chunkah_and_fails_on_unhandled_rpm6_candidates(self):
         justfile = (WORKFLOW.parents[2] / "Justfile").read_text()
         recipe = justfile.split("\nrechunk $target_image=", 1)[1].split(
             "\n# ", 1
         )[0]
         self.assertIn("quay.io/coreos/chunkah:latest", recipe)
-        self.assertIn("awk -F '\\t' '$3 == \"6\" || $4 == \"(none)\"'", recipe)
+        self.assertIn("awk -F '\\t' '$3 == \"6\" && $4 == \"(none)\"'", recipe)
+        self.assertIn("ERROR: RPM v6 packages without SIZE metadata remain", recipe)
+        self.assertIn('exit 1', recipe)
         self.assertIn(
             '--mount=type=image,src="${target_image}:${tag}",target=/chunkah',
             recipe,

@@ -1,4 +1,4 @@
-"""Checksum downloads and loose RPM versions keep their previous behavior."""
+"""Test build helpers for verified downloads, RPM metadata, and versions."""
 
 import hashlib
 import os
@@ -14,6 +14,126 @@ COMMON = ROOT / "build_files" / "lib" / "common.sh"
 
 
 class BuildHelpersTest(unittest.TestCase):
+    def test_prepare_rpm_database_for_chunkah_marks_files_before_erasing_entry(self):
+        with tempfile_dir() as root:
+            bindir = root / "bin"
+            bindir.mkdir()
+            package_file = root / "package-file"
+            package_file.write_text("package content")
+            package_dir = root / "package-dir"
+            package_dir.mkdir()
+            package_link = root / "package-link"
+            package_link.symlink_to(package_file)
+            log_path = root / "commands.log"
+
+            rpm = bindir / "rpm"
+            rpm.write_text(
+                textwrap.dedent(
+                    """\
+                    #!/bin/bash
+                    set -euo pipefail
+                    case "$1" in
+                        -qa) printf '%s\\n' "${RPM_MOCK_PACKAGES:?}" ;;
+                        -ql) printf '%s\\n' "${RPM_MOCK_FILES:?}" ;;
+                        -e) printf 'rpm %s\\n' "$*" >> "${COMMAND_LOG:?}" ;;
+                        *) exit 2 ;;
+                    esac
+                    """
+                )
+            )
+            setfattr = bindir / "setfattr"
+            setfattr.write_text(
+                "#!/bin/bash\nprintf 'setfattr %s\\n' \"$*\" >> \"${COMMAND_LOG:?}\"\n"
+            )
+            for command in (rpm, setfattr):
+                command.chmod(command.stat().st_mode | stat.S_IEXEC)
+
+            env = os.environ.copy()
+            env.update(
+                {
+                    "PATH": f"{bindir}{os.pathsep}{env.get('PATH', '')}",
+                    "COMMAND_LOG": str(log_path),
+                    "RPM_MOCK_PACKAGES": (
+                        "cockpit-btrfs-manager\t6\t(none)\n"
+                        "fedora-package\t6\t1024\n"
+                        "legacy-package\t4\t(none)"
+                    ),
+                    "RPM_MOCK_FILES": "\n".join(
+                        (str(package_file), str(package_dir), str(package_link))
+                    ),
+                }
+            )
+            script = (
+                f'set -euo pipefail\nsource "{COMMON}"\n'
+                "prepare_rpm_database_for_chunkah\n"
+            )
+            result = subprocess.run(
+                ["bash", "-c", script],
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Preparing RPM v6 package cockpit-btrfs-manager", result.stdout)
+            self.assertEqual(
+                log_path.read_text().splitlines(),
+                [
+                    f"setfattr -n user.component -v rpm/cockpit-btrfs-manager {package_file}",
+                    "rpm -e --justdb --nodeps cockpit-btrfs-manager",
+                ],
+            )
+
+    def test_prepare_rpm_database_for_chunkah_fails_if_marking_files_fails(self):
+        with tempfile_dir() as root:
+            bindir = root / "bin"
+            bindir.mkdir()
+            package_file = root / "package-file"
+            package_file.write_text("package content")
+            log_path = root / "commands.log"
+            rpm = bindir / "rpm"
+            rpm.write_text(
+                textwrap.dedent(
+                    """\
+                    #!/bin/bash
+                    case "$1" in
+                        -qa) printf 'cockpit-btrfs-manager\\t6\\t(none)\\n' ;;
+                        -ql) printf '%s\\n' "${RPM_MOCK_FILE:?}" ;;
+                        -e) printf 'rpm %s\\n' "$*" >> "${COMMAND_LOG:?}" ;;
+                        *) exit 2 ;;
+                    esac
+                    """
+                )
+            )
+            setfattr = bindir / "setfattr"
+            setfattr.write_text("#!/bin/bash\nexit 1\n")
+            for command in (rpm, setfattr):
+                command.chmod(command.stat().st_mode | stat.S_IEXEC)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "PATH": f"{bindir}{os.pathsep}{env.get('PATH', '')}",
+                    "COMMAND_LOG": str(log_path),
+                    "RPM_MOCK_FILE": str(package_file),
+                }
+            )
+            script = (
+                f'set -euo pipefail\nsource "{COMMON}"\n'
+                "prepare_rpm_database_for_chunkah\n"
+            )
+
+            result = subprocess.run(
+                ["bash", "-c", script],
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(log_path.exists())
+
     def test_loose_rpm_version_pads_two_component_tags(self):
         script = f'source "{COMMON}"\nloose_rpm_version "$1"\n'
         for version, expected in {

@@ -71,3 +71,6 @@ source "${BUILD_ROOT}/stages/06-cockpit.sh"
 source "${BUILD_ROOT}/stages/07-refind-gui.sh"
 # shellcheck source=stages/08-services.sh
 source "${BUILD_ROOT}/stages/08-services.sh"
+
+# Remove unsupported RPM v6 metadata only after all package changes are done.
+prepare_rpm_database_for_chunkah

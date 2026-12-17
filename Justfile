@@ -145,14 +145,18 @@ rechunk $target_image=image_name $tag=default_tag:
     trap 'rm -f "${CHUNKAH_CONFIG_FILE}"; rm -rf "${CHUNKAH_OUTPUT_DIR}"' EXIT
     podman inspect "${target_image}:${tag}" > "${CHUNKAH_CONFIG_FILE}"
 
-    echo "RPM v6 packages and packages without SIZE metadata (Chunkah compatibility candidates):"
-    podman run --rm \
+    UNSUPPORTED_RPM_PACKAGES="$(podman run --rm \
       --mount=type=image,src="${target_image}:${tag}",target=/chunkah \
       --entrypoint rpm \
       "${target_image}:${tag}" \
       --root /chunkah -qa \
       --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{RPMFORMAT}\t%{SIZE}\t%{LONGSIZE}\n' \
-      | awk -F '\t' '$3 == "6" || $4 == "(none)"'
+      | awk -F '\t' '$3 == "6" && $4 == "(none)"')"
+    if [[ -n "${UNSUPPORTED_RPM_PACKAGES}" ]]; then
+        echo "ERROR: RPM v6 packages without SIZE metadata remain in the image:" >&2
+        echo "${UNSUPPORTED_RPM_PACKAGES}" >&2
+        exit 1
+    fi
 
     podman run --rm \
       --mount=type=image,src="${target_image}:${tag}",target=/chunkah \
