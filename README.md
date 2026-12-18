@@ -342,6 +342,7 @@ for user-level Plasma add-ons and opens the Plasma Addons category. Discover and
 its KDE libraries are not added to the host image. The launcher is searchable by
 “Discover”, “widgets”, and “themes”.
 
-Use `ujust setup-plasma-store update` to update the dedicated container, or
+Use `ujust sync-plasma-store` to synchronize the dedicated container to the running
+host's KDE RPM builds (the existing `ujust setup-plasma-store update` is an alias), or
 `ujust setup-plasma-store uninstall` to remove the launcher while preserving
 the container and installed add-ons. See [setup and compatibility notes](PLASMA-STORE.md).
