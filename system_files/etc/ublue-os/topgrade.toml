@@ -9,3 +9,6 @@ only = [
 ]
 [commands]
 "Plasmoids" = "plasmoid-updater update -y"
+
+[linux]
+rpm_ostree = true
