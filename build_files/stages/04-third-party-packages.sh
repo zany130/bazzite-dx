@@ -13,11 +13,7 @@ fi
  dnf_install_with_retry terra \
     sbctl \
     topgrade
-
-# RPM Fusion
-# shellcheck disable=SC2154
-#dnf5 --refresh "${rpmfusion_repo_args[@]}" install -y \
-
+    
 # Install only the independent manager. Native effects are prepared by opted-in
 # users after boot, never in this image build. No services are enabled here.
 # shellcheck disable=SC2154
