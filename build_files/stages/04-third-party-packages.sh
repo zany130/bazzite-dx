@@ -11,7 +11,8 @@ fi
 
 # Terra
  dnf_install_with_retry terra \
-    sbctl 
+    sbctl \
+    topgrade
 
 # RPM Fusion
 # shellcheck disable=SC2154
