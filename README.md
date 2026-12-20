@@ -45,7 +45,7 @@ Alongside the Bazzite Deck base, this image adds the following tools and customi
 | Game and desktop streaming | web console, and scripting runner |
 | Hardware | Arctis Sound Manager |
 | Desktop and media | Kvantum, rounded KWin corners, mpv, CDEmu/gCDEmu, and Tesseract OCR with English and Spanish language data |
-| Storage and sync | MEGAsync, Dolphin integration for MEGAsync, and BTFS |
+| Storage and sync |BTFS |
 | Boot and authentication | rEFInd tools and rEFInd_GUI, sbctl, Google Authenticator PAM support, and a PC speaker startup chime |
 
 Kate, KWrite, and KFind are removed by the build. The repository also includes VS Code settings and extension setup hooks; these expect the `code` command to be available.
@@ -136,7 +136,7 @@ The selection takes effect at the next login or reboot.
 
 Applications can run in the background under Xvfb while the Gamescope session is active. Each app has its own systemd user service, logs, and restart handling. The group stops when Game Mode ends or Plasma starts.
 
-MEGAsync and Discord are the packaged defaults. The Discord definition expects the `com.discordapp.Discord` Flatpak to be installed separately.
+Discord are the packaged defaults. The Discord definition expects the `com.discordapp.Discord` Flatpak to be installed separately.
 
 ```bash
 # Inspect an app

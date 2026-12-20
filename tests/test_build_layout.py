@@ -176,10 +176,14 @@ class BuildLayoutTest(unittest.TestCase):
         third = read("stages/04-third-party-packages.sh")
         self.assertNotIn("docker-ce", third)
         self.assertIn(
-            'dnf5 --refresh "${rpmfusion_repo_args[@]}" install -y \\\n'
-            "    dolphin-megasync \\\n"
-            "    megasync",
+            "dnf_install_with_retry terra \\\n"
+            "    sbctl \\\n"
+            "    topgrade",
             third,
+        )
+        self.assertNotRegex(
+            "\n".join(line for line in third.splitlines() if not line.lstrip().startswith("#")),
+            r"\b(?:dolphin-)?megasync\b",
         )
         cockpit = read("stages/06-cockpit.sh")
         self.assertIn("dnf5 install -y cockpit-machines cockpit-ostree\n", cockpit)
