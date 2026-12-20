@@ -28,28 +28,6 @@ dnf5 versionlock add 'qt6-*' 'plasma-*'
 echo 'Configuring Terra Repository.'
 configure_terra_repository
 
-# RPM Fusion may already be present on the base image. Bootstrap the release
-# package only when that family is missing, then disable it and remember the
-# ids for the one transaction that needs it.
-echo 'Configuring RPM Fusion Repository.'
-fedora_version="$(rpm -E %fedora)"
-if ! [[ "${fedora_version}" =~ ^[0-9]+$ ]]; then
-    echo "ERROR: Unable to determine Fedora version for RPM Fusion bootstrap: '${fedora_version}'. Verify the base image is Fedora and 'rpm -E %fedora' returns a numeric release." >&2
-    exit 1
-fi
-
-ensure_rpmfusion_release_repos \
-    "rpmfusion-free=https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${fedora_version}.noarch.rpm" \
-    "rpmfusion-nonfree=https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${fedora_version}.noarch.rpm"
-
-rpmfusion_repo_args=()
-scope_rpmfusion_repo_family rpmfusion-free
-scope_rpmfusion_repo_family rpmfusion-nonfree
-if ((${#rpmfusion_repo_args[@]} == 0)); then
-    echo "ERROR: No RPM Fusion repositories are available for scoped installs." >&2
-    exit 1
-fi
-
 # SHA256 verified from https://download.docker.com/linux/fedora/gpg on 2026-07-10.
 echo 'Configuring Docker repository.'
 DOCKER_GPG_SHA256="e6c650e0700b1bf4868b693b30761b926844befc8a0acb7ac0dd9b1faf1b7423"
