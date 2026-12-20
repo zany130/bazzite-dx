@@ -10,8 +10,8 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 fi
 
 # Terra
-# dnf_install_with_retry terra \
-#    sbctl 
+ dnf_install_with_retry terra \
+    sbctl 
 
 # RPM Fusion
 # shellcheck disable=SC2154
