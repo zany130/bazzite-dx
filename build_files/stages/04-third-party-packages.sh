@@ -10,15 +10,12 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 fi
 
 # Terra
-dnf_install_with_retry terra \
-    sbctl \
-    topgrade
+# dnf_install_with_retry terra \
+#    sbctl 
 
 # RPM Fusion
 # shellcheck disable=SC2154
-dnf5 --refresh "${rpmfusion_repo_args[@]}" install -y \
-    dolphin-megasync \
-    megasync
+#dnf5 --refresh "${rpmfusion_repo_args[@]}" install -y \
 
 # Install only the independent manager. Native effects are prepared by opted-in
 # users after boot, never in this image build. No services are enabled here.
