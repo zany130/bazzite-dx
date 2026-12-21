@@ -193,7 +193,12 @@ setup-plasma-store $ACTION="install":
     set -euo pipefail
     case "${ACTION}" in
         install|setup) exec /usr/libexec/bazzite-plasma-store setup ;;
-        update) exec /usr/libexec/bazzite-plasma-store update ;;
+        update|sync) exec /usr/libexec/bazzite-plasma-store sync ;;
         uninstall) exec /usr/libexec/bazzite-plasma-store uninstall ;;
-        *) echo "Usage: ujust setup-plasma-store [install|update|uninstall]" >&2; exit 2 ;;
+        *) echo "Usage: ujust setup-plasma-store [install|sync|update|uninstall]" >&2; exit 2 ;;
     esac
+
+# Synchronize the optional store to the running host KDE RPM builds
+[group('applications')]
+sync-plasma-store:
+    /usr/libexec/bazzite-plasma-store sync
