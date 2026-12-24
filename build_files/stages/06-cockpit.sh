@@ -41,6 +41,13 @@ install_pinned_rpm \
     "${COCKPIT_BTRFS_MANAGER_RPM}" \
     "https://github.com/NGxID18/Cockpit-BtrfsManager/releases/download/${COCKPIT_BTRFS_MANAGER_VERSION}/${COCKPIT_BTRFS_MANAGER_RPM}"
 
+COCKPIT_MEDIA_BROWSER_RELEASE_VERSION="$(loose_rpm_version "${COCKPIT_MEDIA_BROWSER_VERSION}")"
+COCKPIT_MEDIA_BROWSER_RPM="cockpit-media-browser-${COCKPIT_MEDIA_BROWSER_RELEASE_VERSION}-1.noarch.rpm"
+install_pinned_rpm \
+    "${COCKPIT_MEDIA_BROWSER_SHA256}" \
+    "${COCKPIT_MEDIA_BROWSER_RPM}" \
+    "https://github.com/leuyim/cockpit-media-browser/releases/download/${COCKPIT_MEDIA_BROWSER_VERSION}/${COCKPIT_MEDIA_BROWSER_RPM}"
+
 # cockpit-nspawn publishes the same RPM under more than one release tag and
 # is unpacked with cpio rather than installed as a package, so it does not
 # use install_pinned_rpm.
