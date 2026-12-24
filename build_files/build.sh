@@ -42,6 +42,10 @@ COCKPIT_BTRFS_MANAGER_VERSION="v1.0.1"
 # SHA256 is NOT auto-updated by Renovate; update manually when COCKPIT_BTRFS_MANAGER_VERSION changes.
 COCKPIT_BTRFS_MANAGER_SHA256="d0794a6f2a7be39327fd452fbe5b125b399598032d5e6b96bdc2eaf063cf5031"
 
+# renovate: datasource=github-release-attachments depName=leuyim/cockpit-media-browser
+COCKPIT_MEDIA_BROWSER_VERSION="v2.3.0"
+COCKPIT_MEDIA_BROWSER_SHA256="12bf49bb001818638ff023c072c4231eeafc235b6a60d193689dfcdead3123c8"
+
 # renovate: datasource=github-releases depName=realmcuser/cockpit-nspawn versioning=loose
 COCKPIT_NSPAWN_VERSION="v1.0.0-86"
 # SHA256 is NOT auto-updated by Renovate; update manually when COCKPIT_NSPAWN_VERSION changes.

@@ -92,6 +92,12 @@ class BuildLayoutTest(unittest.TestCase):
         text = BUILD.read_text()
         self.assertRegex(
             text,
+            r"# renovate: datasource=github-release-attachments depName=leuyim/cockpit-media-browser\n"
+            r'COCKPIT_MEDIA_BROWSER_VERSION="v[0-9]+\.[0-9]+\.[0-9]+"\n'
+            r'COCKPIT_MEDIA_BROWSER_SHA256="[a-f0-9]{64}"',
+        )
+        self.assertRegex(
+            text,
             r"# renovate: datasource=github-release-attachments depName=jlobue10/rEFInd_GUI\n"
             r'REFIND_GUI_VERSION="v[0-9]+\.[0-9]+\.[0-9]+"\n'
             r'REFIND_GUI_SHA256="[a-f0-9]{64}"',
