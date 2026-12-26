@@ -189,55 +189,39 @@ The enabled updater list lives in [topgrade.toml](system_files/etc/ublue-os/topg
 
 ### LG Buddy
 
-LG Buddy provides scripts for controlling an LG webOS TV alongside the PC: power on and select an input at startup, power off at shutdown, and coordinate power state around sleep and wake. The shutdown script leaves the TV on during a reboot.
+LG Buddy wakes the LG webOS TV and selects the configured HDMI input on entering Steam Gaming Mode, including when returning from Plasma. The session's `post_gamescope_start` hook queues a dedicated user service after the compositor is ready and before Steam launches. The original upstream hook still runs; TV retries execute independently of Steam and are cancelled when Gaming Mode ends.
 
-**This integration is specific to my setup and needs customization before use.** It expects a paired [alga](https://github.com/Tenzer/alga) installation at `/home/zany130/.local/bin/alga` and uses `HDMI_1` by default.
-
-The relevant files are:
+**This integration is specific to my setup.** Wake is limited to the `zany130` account with paired [alga](https://github.com/Tenzer/alga) at `/home/zany130/.local/bin/alga` and the `HDMI_1` input. My existing Plasma login script remains responsible for turning off the TV on Desktop Mode entry.
 
 | File in the image | Purpose |
 | --- | --- |
-| `/usr/libexec/LG_Buddy_Startup` | Startup commands, username, and TV input |
-| `/usr/libexec/LG_Buddy_Shutdown` | Shutdown commands and username |
-| `/usr/lib/systemd/system-sleep/lg-buddy-sleep` | Sleep/wake commands, username, and TV input |
-| `/etc/systemd/system/LG_Buddy.service` | Service user, group, and script paths |
-| `/etc/systemd/system/LG_Buddy.timer` | Non-blocking boot activation |
+| `/usr/libexec/LG_Buddy_Startup` | Bounded TV power-on/input retries |
+| `/usr/libexec/lg-buddy-gamescope-hook` | Queue wake without blocking Gamescope |
+| `/usr/lib/systemd/user/lg-buddy-gamemode@.service` | Session-scoped wake worker |
+| `/etc/systemd/system/LG_Buddy.service` | Shutdown-only handler; no wake or network-online wait at boot |
+| `/usr/libexec/LG_Buddy_Shutdown` | TV power-off on shutdown, preserving reboot behavior |
+| `/usr/lib/systemd/system-sleep/lg-buddy-sleep` | Existing sleep/wake handler (unchanged for this rollout) |
 
-For a custom build, update these files under [`system_files/`](system_files/) to match your account and TV. Files under `/usr` are image-managed; they are not ordinary editable configuration files on the running system.
+**Migrating from the old timer:** If the timer is enabled, disable it before updating the image, without stopping the active shutdown service:
 
-The boot/shutdown integration is not enabled by the build. The timer starts the service once per boot, as soon as possible, without making the main boot targets wait for TV startup retries. The service still waits for the network and retains its bounded startup timeout and shutdown handler.
+```bash
+sudo systemctl disable --now LG_Buddy.timer
+```
 
-Once alga is installed, paired, and the paths and account settings match your system, enable the timer with:
+After booting the new image, enable the shutdown-only service (it no longer performs network or TV commands at startup):
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now LG_Buddy.timer
+sudo systemctl enable --now LG_Buddy.service
 ```
 
-**Migrating an existing installation:** After booting into the updated image, remove the old direct service enablement and enable the timer instead. This is a one-time migration for users who already opted in; it does not stop the currently active service or turn off the TV. The first boot into the updated image may still block on the old enablement.
+If testing a temporary local Gamescope override or shutdown-service drop-in, remove it before deploying the image to avoid retaining test configuration. Gaming Mode wake needs no service enablement or network-online target. The old sleep hook remains unchanged; mode-aware resume is a separate follow-up after the session behavior is verified.
+
+Check the logs in a Gaming Mode session:
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl disable LG_Buddy.service
-sudo systemctl enable --now LG_Buddy.timer
-```
-
-The timer should be enabled and the service should be static (not directly enabled). After rebooting, check the boot critical path and service logs:
-
-```bash
-systemctl is-enabled LG_Buddy.timer
-systemctl is-enabled LG_Buddy.service
-systemd-analyze critical-chain
-journalctl -b -u LG_Buddy.service -o short-monotonic
-```
-
-To opt out of future automatic boot activation, use `sudo systemctl disable --now LG_Buddy.timer`. This does not stop an already active service; stopping that service explicitly runs its TV shutdown handler. The sleep hook is installed independently and can run whenever its expected alga executable exists. Disabling the timer does not disable that hook.
-
-Logs are available with:
-
-```bash
-journalctl -u LG_Buddy.service -b
-journalctl -t lg-buddy-sleep -b
+journalctl --user -b -u lg-buddy-gamemode@ogui-steam.service -o short-monotonic
+journalctl -b -u LG_Buddy.service
 ```
 
 ### Display connector reset

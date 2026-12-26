@@ -1,0 +1,16 @@
+[Unit]
+Description=Wake LG TV for Gamescope session %i
+ConditionUser=zany130
+Requisite=gamescope-session-plus@%i.service
+After=gamescope-session-plus@%i.service
+PartOf=gamescope-session-plus@%i.service
+Before=plasma-workspace.target
+ConditionPathIsDirectory=%t/lg-buddy-gamemode-%i
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/LG_Buddy_Startup
+RemainAfterExit=yes
+KillMode=control-group
+TimeoutStopSec=2s
+Restart=no
