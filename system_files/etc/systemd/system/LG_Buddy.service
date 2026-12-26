@@ -1,20 +1,17 @@
 [Unit]
-Description=Controls LG WebOS TV at Startup and Shutdown
-Wants=network-online.target
-After=network-online.target NetworkManager-wait-online.service
+Description=LG Buddy TV shutdown handling
+After=network.target NetworkManager.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 User=zany130
 Group=zany130
-ExecStart=/usr/libexec/LG_Buddy_Startup
+ExecStart=/usr/bin/true
 ExecStop=/usr/libexec/LG_Buddy_Shutdown
 StandardOutput=journal
 StandardError=journal
-# Script handles all retries internally; no systemd restart loop for oneshot
-Restart=no
-# Hard cap: covers startup script's 90 s bounded retry budget plus command overhead
-TimeoutStartSec=120
+TimeoutStopSec=12s
 
-# Activated by LG_Buddy.timer; do not enable directly at boot.
+[Install]
+WantedBy=multi-user.target
