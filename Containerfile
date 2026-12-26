@@ -54,6 +54,12 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     chmod +x /usr/libexec/LG_Buddy_Startup && \
     chmod +x /usr/libexec/LG_Buddy_Shutdown && \
     chmod +x /usr/local/sbin/reset-video-port && \
+    # Append the LG hook to both session configs without replacing upstream settings. \
+    install -d /etc/gamescope-session-plus/sessions.d && \
+    for session in steam ogui-steam; do \
+        printf '\n. /usr/libexec/lg-buddy-gamescope-hook\n' >> "/etc/gamescope-session-plus/sessions.d/${session}"; \
+    done && \
+    chmod 0644 /usr/libexec/lg-buddy-gamescope-hook /usr/lib/systemd/user/lg-buddy-gamemode@.service /usr/lib/systemd/user/gamescope-session-plus@.service.d/90-lg-buddy.conf && \
     # Gamescope apps (one systemd service per application)
     chmod 0644 /usr/lib/systemd/user/gamescope-apps.target && \
     chmod 0644 /usr/lib/systemd/user/gamescope-app@.service && \
