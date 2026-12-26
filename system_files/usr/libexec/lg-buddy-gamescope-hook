@@ -1,0 +1,14 @@
+# Sourced by the Gamescope session configuration, after the upstream defaults.
+# Only the paired HTPC account should wake the TV.
+if [[ "$(id -un)" == zany130 ]] && declare -F post_gamescope_start >/dev/null &&
+    ! declare -F lg_buddy_original_post_gamescope_start >/dev/null; then
+    lg_buddy_original_definition=$(declare -f post_gamescope_start)
+    eval "${lg_buddy_original_definition/#post_gamescope_start/lg_buddy_original_post_gamescope_start}"
+    unset lg_buddy_original_definition
+    post_gamescope_start() {
+        # Queue independently; never wait for the television or network.
+        systemctl --user --no-block start "lg-buddy-gamemode@${CLIENT}.service" ||
+            echo 'LG Buddy: could not queue TV wake' >&2
+        lg_buddy_original_post_gamescope_start "$@"
+    }
+fi
