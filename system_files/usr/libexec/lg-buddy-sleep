@@ -1,0 +1,76 @@
+#!/bin/bash
+# Run outside systemd-sleep: user.slice is frozen inside its pre/post hooks.
+# Only the paired HTPC account and an active Gaming Mode session participate.
+set -u
+
+USERNAME=zany130
+ALGA_PATH="/home/$USERNAME/.local/bin/alga"
+
+runtime_dir_for_owner() {
+    local uid
+    uid=$(id -u "$USERNAME") || return 1
+    printf '/run/user/%s\n' "$uid"
+}
+
+find_mode() {
+    local runtime=$1 mode
+    for mode in ogui-steam steam; do
+        if [[ -d "$runtime/lg-buddy-gamemode-$mode" ]]; then
+            printf '%s\n' "$mode"
+            return 0
+        fi
+    done
+    return 1
+}
+
+as_owner() {
+    local runtime=$1
+    shift
+    # Bound even user-manager communication; a broken session must not
+    # indefinitely stall suspend or resume. All TV commands run unprivileged.
+    timeout --kill-after=1s 3s runuser -u "$USERNAME" -- env \
+        HOME="/home/$USERNAME" XDG_RUNTIME_DIR="$runtime" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" "$@"
+}
+
+main() {
+    local phase=${1:-} runtime mode worker
+    case "$phase" in
+        pre|post) ;;
+        *) echo "Usage: $0 pre|post" >&2; return 2 ;;
+    esac
+
+    runtime=$(runtime_dir_for_owner) || return 0
+    # The per-session marker is created and removed by the Gamescope unit,
+    # independently of whether the TV startup script succeeded.
+    mode=$(find_mode "$runtime") || return 0
+    worker="lg-buddy-gamemode@$mode.service"
+
+    case "$phase" in
+        pre)
+            # Stop any outstanding wake retries before sending power off.
+            # Do not race against a worker we could not stop.
+            if ! as_owner "$runtime" systemctl --user stop "$worker"; then
+                echo "LG Buddy: could not stop wake worker before sleep" >&2
+                return 0
+            fi
+            if ! as_owner "$runtime" "$ALGA_PATH" power off; then
+                echo "LG Buddy: TV power-off failed or timed out before sleep" >&2
+            fi
+            ;;
+        post)
+            # Run after systemd-sleep exits (and user.slice is thawed).
+            # Restart also recovers a worker that failed or remained active.
+            # Requisite= and the marker condition in the user unit prevent
+            # starting Gamescope solely because the machine resumed.
+            if ! as_owner "$runtime" systemctl --user --no-block restart "$worker"; then
+                echo "LG Buddy: could not queue wake after sleep" >&2
+            fi
+            ;;
+    esac
+    return 0
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
