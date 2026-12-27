@@ -1,0 +1,63 @@
+#!/usr/bin/bash -p
+
+# This helper can be authorized without a password by setup-boot-grub-steam.
+# It must take no arguments and only select the installed Fedora shim.
+boot_grub() {
+    local esp_device esp_uuid entries line boot_number
+    local -a matches=()
+
+    if ! esp_device=$(findmnt --noheadings --output SOURCE --mountpoint /boot/efi) ||
+        ! esp_uuid=$(lsblk --noheadings --nodeps --output PARTUUID "$esp_device") ||
+        [[ ! $esp_uuid =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+        echo "Cannot identify the mounted EFI system partition; not rebooting." >&2
+        return 1
+    fi
+
+    if ! entries=$(efibootmgr -v); then
+        echo "Cannot read UEFI boot entries; not rebooting." >&2
+        return 1
+    fi
+
+    # Check the actual loader and GPT partition, not the configurable entry label.
+    # Both rEFInd and another Fedora installation may be present.
+    local entry_pattern='^Boot([[:xdigit:]]{4})\*'
+    local shim_pattern="hd\\([^,]+,gpt,${esp_uuid,,},[^)]*\\)/(file\\()?\\\\efi\\\\fedora\\\\shimx64\\.efi(\\)|[[:space:]]|$)"
+    while IFS= read -r line; do
+        [[ $line =~ $entry_pattern ]] || continue
+        boot_number=${BASH_REMATCH[1]}
+        line=${line,,}
+        if [[ $line =~ $shim_pattern ]]; then
+            matches+=("$boot_number")
+        fi
+    done <<< "$entries"
+
+    if (( ${#matches[@]} != 1 )); then
+        echo "Expected exactly one active Fedora shim entry on /boot/efi; found ${#matches[@]}. Not rebooting." >&2
+        echo "Inspect the firmware entries with sudo efibootmgr -v." >&2
+        return 1
+    fi
+
+    echo "Setting BootNext to Boot${matches[0]} (Fedora shim / GRUB) and rebooting."
+    if ! efibootmgr -n "${matches[0]}"; then
+        echo "Cannot set BootNext; not rebooting." >&2
+        return 1
+    fi
+    if ! systemctl reboot; then
+        echo "Reboot failed. BootNext remains set for the next reboot." >&2
+        return 1
+    fi
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    if (( $# != 0 )); then
+        echo "Usage: boot-grub" >&2
+        exit 1
+    fi
+    if (( EUID != 0 )); then
+        exec /usr/bin/sudo -- /usr/bin/boot-grub
+    fi
+    # Never resolve commands from the invoking user's PATH when running as root.
+    export PATH=/usr/sbin:/usr/bin
+    export LC_ALL=C
+    boot_grub
+fi
