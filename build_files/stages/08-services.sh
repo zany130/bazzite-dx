@@ -24,6 +24,12 @@ if ! grep -Fxq "$dx_just_import" /usr/share/ublue-os/justfile; then
     printf '\n%s\n' "$dx_just_import" >> /usr/share/ublue-os/justfile
 fi
 
+# Register the one-time GRUB reboot recipes until they are available upstream.
+grub_just_import='import "/usr/share/ublue-os/just/86-bazzite-grub.just"'
+if ! grep -Fxq "$grub_just_import" /usr/share/ublue-os/justfile; then
+    printf '\n%s\n' "$grub_just_import" >> /usr/share/ublue-os/justfile
+fi
+
 # Independent DX setup: Bazzite's own setup runner does not dispatch legacy
 # ublue hook directories. Enable both for new and already-configured users.
 chmod 0755 /usr/libexec/bazzite-dx-refind-seed /usr/libexec/bazzite-dx-refind-sync
