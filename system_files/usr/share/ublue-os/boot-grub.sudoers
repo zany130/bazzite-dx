@@ -1,0 +1,1 @@
+%wheel ALL=(root) NOSETENV: NOPASSWD: /usr/bin/boot-grub ""
