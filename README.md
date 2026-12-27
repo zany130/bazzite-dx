@@ -200,7 +200,7 @@ LG Buddy wakes the LG webOS TV and selects the configured HDMI input on entering
 | `/usr/lib/systemd/user/lg-buddy-gamemode@.service` | Session-scoped wake worker |
 | `/etc/systemd/system/LG_Buddy.service` | Shutdown-only handler; no wake or network-online wait at boot |
 | `/usr/libexec/LG_Buddy_Shutdown` | TV power-off on shutdown, preserving reboot behavior |
-| `/usr/lib/systemd/system-sleep/lg-buddy-sleep` | Existing sleep/wake handler (unchanged for this rollout) |
+| `/usr/libexec/lg-buddy-sleep` | Mode-aware suspend power-off and asynchronous resume wake |
 
 **Migrating from the old timer:** If the timer is enabled, disable it before updating the image, without stopping the active shutdown service:
 
@@ -215,13 +215,14 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now LG_Buddy.service
 ```
 
-If testing a temporary local Gamescope override or shutdown-service drop-in, remove it before deploying the image to avoid retaining test configuration. Gaming Mode wake needs no service enablement or network-online target. The old sleep hook remains unchanged; mode-aware resume is a separate follow-up after the session behavior is verified.
+If testing a temporary local Gamescope override or shutdown-service drop-in, remove it before deploying the image to avoid retaining test configuration. Gaming Mode wake needs no service enablement or network-online target. Sleep handling is attached to the four systemd sleep services (suspend, hibernate, hybrid-sleep and suspend-then-hibernate), so no extra enablement is required. Before sleep, Gaming Mode stops pending TV wake retries and attempts power-off with bounded timeouts. After the sleep service returns, it queues the existing Gaming Mode wake worker without waiting for the network or the TV. Desktop Mode does not issue TV commands on suspend or resume. The old synchronous system-sleep hook is removed; there are no fixed two- or seven-second resume delays.
 
 Check the logs in a Gaming Mode session:
 
 ```bash
 journalctl --user -b -u lg-buddy-gamemode@ogui-steam.service -o short-monotonic
 journalctl -b -u LG_Buddy.service
+journalctl -b -u systemd-suspend.service
 ```
 
 ### Display connector reset
