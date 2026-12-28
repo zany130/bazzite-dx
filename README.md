@@ -46,7 +46,7 @@ Alongside the Bazzite Deck base, this image adds the following tools and customi
 | Hardware | Arctis Sound Manager |
 | Desktop and media | Kvantum, rounded KWin corners, mpv, CDEmu/gCDEmu, and Tesseract OCR with English and Spanish language data |
 | Storage and sync |BTFS |
-| Boot and authentication | rEFInd tools and rEFInd_GUI, sbctl, Google Authenticator PAM support, and a PC speaker startup chime |
+| Boot and authentication | rEFInd tools and rEFInd_GUI, sbctl, Google Authenticator PAM support, optional Howdy face unlock, and a PC speaker startup chime |
 
 Kate, KWrite, and KFind are removed by the build. The repository also includes VS Code settings and extension setup hooks; these expect the `code` command to be available.
 
@@ -257,6 +257,8 @@ waypipe ssh user@host application
 ```
 
 ## Authentication and permissions
+
+[Howdy face unlock](HOWDY.md) is installed but inactive by default. Use `ujust setup-howdy`, `ujust enable-howdy`, and `ujust disable-howdy` to opt in to Plasma lock-screen authentication without changing sudo or SSH.
 
 This image includes personal policy changes worth reviewing before adopting it:
 

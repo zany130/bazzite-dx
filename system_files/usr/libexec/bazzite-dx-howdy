@@ -1,0 +1,249 @@
+#!/usr/bin/python3
+"""Opt-in Howdy enrollment and Plasma lock-screen PAM integration."""
+
+import configparser
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+ETC = Path("/etc/pam.d")
+VENDOR = Path("/usr/lib/pam.d")
+CONFIG = Path("/etc/howdy/config.ini")
+MODELS = Path("/etc/howdy/models")
+RULE = "auth        sufficient    pam_howdy.so # bazzite-dx-howdy\n"
+CREATED = "# bazzite-dx-howdy: copied vendor PAM service\n"
+AUTH = re.compile(r"^\s*-?auth\s+(\[[^\]]+\]|\S+)\s+(\S+)(?:\s|$)")
+# Known Fedora single-factor modules. Fail closed on custom or mandatory
+# factors (including pam_faillock, whose preauth could otherwise be skipped).
+SINGLE_FACTOR = {
+    "pam_selinux_permit.so", "pam_env.so", "pam_faildelay.so",
+    "pam_usertype.so", "pam_localuser.so", "pam_unix.so",
+    "pam_sss.so", "pam_deny.so", "pam_permit.so", "pam_systemd_home.so",
+    "pam_gnome_keyring.so", "pam_kwallet5.so", "pam_kwallet.so",
+    "pam_fprintd.so",
+}
+
+
+def run(*args, capture=False):
+    return subprocess.run(args, check=True, text=True,
+                          capture_output=capture).stdout
+
+
+def auth_lines(text):
+    for index, line in enumerate(text.splitlines(keepends=True)):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line.lstrip().startswith("@include") or line.rstrip().endswith("\\"):
+            raise ValueError("Unsupported PAM include/continuation; review manually.")
+        if line.lstrip().split()[0] in {"auth", "-auth"}:
+            match = AUTH.match(line)
+            if not match:
+                raise ValueError("Unrecognized PAM auth line; review manually.")
+            yield index, match.group(1), match.group(2)
+
+
+def check_stack(text, resolve, seen=()):
+    password = False
+    for _, control, module in auth_lines(text):
+        if control in {"include", "substack"}:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", module) or module in seen:
+                raise ValueError("Unexpected or cyclic PAM include.")
+            password |= check_stack(resolve(module), resolve, (*seen, module))
+        elif module not in SINGLE_FACTOR:
+            raise ValueError(f"Refusing to bypass {module}; review PAM manually.")
+        elif module == "pam_unix.so":
+            password = True
+    return password
+
+
+def enable_text(text, resolve):
+    if RULE in text.splitlines(keepends=True):
+        return text
+    if not check_stack(text, resolve):
+        raise ValueError("No Unix password module found; review PAM manually.")
+    lines = text.splitlines(keepends=True)
+    auth = list(auth_lines(text))
+    if not auth or not any(c in {"include", "substack"} and m == "password-auth"
+                           for _, c, m in auth):
+        raise ValueError("Expected a password-auth stack; review PAM manually.")
+    # Keep the SELinux permit entry ahead of alternative authentication.
+    insert = auth[0][0]
+    if auth[0][2] == "pam_selinux_permit.so":
+        insert += 1
+    lines.insert(insert, RULE)
+    return "".join(lines)
+
+
+def disable_text(text):
+    return "".join(line for line in text.splitlines(keepends=True)
+                   if line != RULE)
+
+
+def service(name):
+    local = ETC / name
+    return local if local.exists() or local.is_symlink() else VENDOR / name
+
+
+def read_service(name):
+    return service(name).read_text()
+
+
+def safe_file(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError(f"Not a root-owned, non-writable regular file: {path}")
+    return info
+
+
+def write_service(path, text, original):
+    info = safe_file(original)
+    fd, temporary = tempfile.mkstemp(prefix=".bazzite-howdy-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(text)
+            os.fchown(out.fileno(), info.st_uid, info.st_gid)
+            os.fchmod(out.fileno(), stat.S_IMODE(info.st_mode))
+            out.flush()
+            os.fsync(out.fileno())
+        # The PAM directory inherits the policy context, then restore the
+        # destination's policy-defined context after the atomic replacement.
+        os.replace(temporary, path)
+        run("/usr/sbin/restorecon", str(path))
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def confirm(message):
+    if not sys.stdin.isatty() or input(message + " [y/N] ").lower() != "y":
+        raise ValueError("Cancelled; no changes made.")
+
+
+def caller():
+    user = os.environ.get("SUDO_USER", "")
+    if not user or user == "root" or pwd.getpwnam(user).pw_uid == 0:
+        raise ValueError("Run ujust as your desktop user, not as root.")
+    if not any(line.split(":", 1)[0] == user for line in Path("/etc/passwd").read_text().splitlines()):
+        raise ValueError("Only local accounts are supported.")
+    return user
+
+
+def model_for(user):
+    return MODELS / (user + ".dat")
+
+
+def setup(user):
+    print("Select the IR capture interface from the stable V4L2 paths:")
+    run("/usr/bin/ls", "-l", "/dev/v4l/by-path/")
+    camera = input("IR camera path (/dev/v4l/by-path/... or /dev/v4l/by-id/...): ").strip()
+    path = Path(camera)
+    if (path.parent not in {Path("/dev/v4l/by-path"), Path("/dev/v4l/by-id")}
+            or not path.is_symlink()
+            or not re.fullmatch(r"/dev/video[0-9]+", str(path.resolve()))
+            or not stat.S_ISCHR(path.stat().st_mode)):
+        raise ValueError("Choose a persistent V4L2 capture device.")
+    confirm("Configure this camera and enroll a local biometric model?")
+    model = model_for(user)
+    if model.exists() or model.is_symlink():
+        safe_file(model)
+    os.umask(0o077)
+    run("/usr/bin/howdy", "-U", user, "set", "device_path", camera)
+    run("/usr/bin/howdy", "-U", user, "add")
+    safe_file(model)
+    # Plasma's lock screen runs as the user. Give only that user read access,
+    # rather than making their biometric template world-readable.
+    run("/usr/bin/setfacl", "-b", str(model))
+    model.chmod(0o600)
+    run("/usr/bin/setfacl", "-m", f"u:{user}:r--", str(model))
+    run("/usr/sbin/restorecon", str(model))
+    print("Enrollment complete. PAM is unchanged.")
+    print("Run sudo howdy test, then ujust enable-howdy once recognition works.")
+
+
+def enable(user):
+    if run("/usr/sbin/getenforce", capture=True).strip() != "Enforcing":
+        raise ValueError("SELinux must be enforcing.")
+    modules = run("/usr/sbin/semodule", "-l", capture=True)
+    if not any(line.split()[:1] == ["howdy"] for line in modules.splitlines()):
+        raise ValueError("Howdy SELinux module is not loaded; see HOWDY.md.")
+    run("/usr/bin/authselect", "check")
+    profile = run("/usr/bin/authselect", "current", "--raw", capture=True).split()
+    if not profile or profile[0] not in {"local", "sssd"} or any(
+            re.search(r"u2f|2fa|smartcard|faillock", feature) for feature in profile[1:]):
+        raise ValueError("Custom/MFA/lockout authselect profile; review PAM manually.")
+    model = model_for(user)
+    safe_file(model)
+    if not json.loads(model.read_text()):
+        raise ValueError("No enrolled face; run ujust setup-howdy.")
+    run("/usr/sbin/runuser", "-u", user, "--", "/usr/bin/test", "-r", str(model))
+    config = configparser.ConfigParser()
+    config.read(CONFIG)
+    camera = Path(config.get("video", "device_path"))
+    if not camera.is_symlink() or not camera.exists():
+        raise ValueError("Configured camera is unavailable; run ujust setup-howdy.")
+    path = ETC / "kde"
+    original = service("kde")
+    safe_file(original)
+    text = original.read_text()
+    if RULE in text.splitlines(keepends=True):
+        print("Howdy is already enabled for the Plasma lock screen.")
+        return
+    updated = enable_text(text, read_service)
+    if original == VENDOR / "kde":
+        updated = CREATED + updated
+    print("Howdy is weaker than a password and may accept a photo.")
+    print("Only the Plasma lock screen is affected; do not use with mandatory MFA.")
+    print("Keep a root shell open and verify password fallback with the camera covered.")
+    confirm("Have you tested recognition and reviewed the password-only PAM stack?")
+    write_service(path, updated, original)
+    print("Enabled. To reverse: ujust disable-howdy")
+
+
+def disable():
+    path = ETC / "kde"
+    if not path.exists() and not path.is_symlink():
+        print("Howdy is not enabled by this recipe.")
+        return
+    safe_file(path)
+    text = path.read_text()
+    updated = disable_text(text)
+    if updated == text:
+        print("No managed Howdy rule found; existing PAM configuration unchanged.")
+        return
+    if updated.startswith(CREATED):
+        updated = updated[len(CREATED):]
+        vendor = VENDOR / "kde"
+        if vendor.is_file() and updated == vendor.read_text():
+            path.unlink()
+            print("Removed managed PAM override; vendor configuration restored.")
+            return
+        print("Vendor PAM file differs; preserving local configuration for review.")
+    write_service(path, updated, path)
+    print("Disabled managed Howdy rule. Face models were retained.")
+
+
+def main():
+    if os.geteuid() != 0 or len(sys.argv) != 2:
+        raise ValueError("Use ujust setup-howdy, enable-howdy or disable-howdy.")
+    action = sys.argv[1]
+    if action == "setup":
+        setup(caller())
+    elif action == "enable":
+        enable(caller())
+    elif action == "disable":
+        disable()
+    else:
+        raise ValueError("Unknown action.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError, KeyError,
+            configparser.Error) as error:
+        sys.exit(f"Howdy: {error}")

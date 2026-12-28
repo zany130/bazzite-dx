@@ -27,3 +27,31 @@ copr_install_isolated rok/cdemu \
     cdemu-client \
     cdemu-daemon \
     gcdemu
+
+# Howdy is installed but must never activate PAM during the image build.
+# Require RPM signature checking even if an inherited DNF setting differs.
+dnf5 install -y acl
+howdy_repo_id="$(copr_repo_id alvarogarinf/howdy)"
+howdy_pam_before="$(find /etc/pam.d /usr/lib/pam.d -type f -print0 | sort -z | xargs -0 -r sha256sum)"
+copr_install_isolated alvarogarinf/howdy \
+    --setopt=pkg_gpgcheck=1 \
+    --setopt="${howdy_repo_id}.pkg_gpgcheck=1" \
+    howdy howdy-data howdy-selinux python3-dlib
+# Verify that the transaction installed native packages, not a mismatched
+# Fedora/Python ABI, and that the PAM module and SELinux policy are present.
+howdy_fedora="$(rpm -E '%{fedora}')"
+for package in howdy howdy-data howdy-selinux python3-dlib; do
+    release="$(rpm -q --qf '%{RELEASE}' "${package}")"
+    if [[ "${release}" != *".fc${howdy_fedora}" ]]; then
+        echo "ERROR: ${package} is not built for Fedora ${howdy_fedora}: ${release}" >&2
+        exit 1
+    fi
+done
+test -f /usr/lib64/security/pam_howdy.so
+test -f /usr/share/selinux/packages/targeted/howdy.pp.bz2
+/usr/bin/python3 -c 'import dlib, cv2, numpy; print("Howdy dependencies:", dlib.__version__, cv2.__version__)'
+howdy_pam_after="$(find /etc/pam.d /usr/lib/pam.d -type f -print0 | sort -z | xargs -0 -r sha256sum)"
+if [[ "${howdy_pam_before}" != "${howdy_pam_after}" ]]; then
+    echo "ERROR: Howdy installation changed PAM configuration unexpectedly." >&2
+    exit 1
+fi
