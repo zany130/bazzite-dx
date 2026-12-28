@@ -337,4 +337,49 @@ class StoreTests(unittest.TestCase):
             self.assertNotIn('dnf',flat)
             with patch.object(s,'run',side_effect=s.subprocess.CalledProcessError(1,['distrobox'])):
                 s.refresh_installed_page_fix(Path(tmp))
+    def test_host_targets_include_epoch_release_and_arch(self):
+        with patch.object(s, 'capture', return_value='0:6.32.0-1.fc45.x86_64') as capture:
+            targets = s.package_targets()
+            self.assertEqual(set(targets), set(s.MATCH))
+            self.assertEqual(targets['kf6-knewstuff'], '0:6.32.0-1.fc45.x86_64')
+            self.assertEqual(capture.call_count, len(s.MATCH))
+        with patch.object(s, 'capture', return_value='0:6.32.0-1.fc45.x86_64\n0:6.32.0-1.fc45.i686'):
+            with self.assertRaises(RuntimeError):
+                s.package_targets()
+
+    def test_versionlock_exact_evr(self):
+        import tomllib
+        targets = {'kf6-knewstuff': '0:6.32.0-1.fc45.x86_64',
+                   'kf6-kpackage': '1:6.32.0-2.fc45.x86_64'}
+        data = tomllib.loads(s.versionlock_text(targets))
+        self.assertEqual(data['version'], '1.0')
+        self.assertEqual([entry['name'] for entry in data['packages']], list(targets))
+        for entry in data['packages']:
+            self.assertEqual(entry['conditions'], [{
+                'key': 'evr', 'comparator': '=', 'value': targets[entry['name']].rsplit('.', 1)[0]}])
+
+    def test_sync_only_executes_root_in_container(self):
+        targets = {'kf6-knewstuff': '0:6.32.0-1.fc45.x86_64'}
+        with patch.object(s, 'package_targets', return_value=targets), \
+             patch.object(s, 'capture', side_effect=['45', '45']), \
+             patch.object(s, 'run') as run:
+            s.sync_packages()
+            command = run.call_args.args[0]
+            self.assertEqual(command[:7], ['podman', 'exec', '--user', '0', s.NAME, '/usr/bin/python3', '-c'])
+            compile(command[7], '<container-sync>', 'exec')
+            self.assertEqual(json.loads(command[8]), [targets, s.PACKAGES])
+        with patch.object(s, 'package_targets', return_value=targets), \
+             patch.object(s, 'capture', side_effect=['45', '44']), \
+             patch.object(s, 'run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'Fedora release mismatch'):
+                s.sync_packages()
+            run.assert_not_called()
+
+    def test_sync_dnf_failure_reports_exact_build_problem(self):
+        with patch.object(s, 'package_targets', return_value={}), \
+             patch.object(s, 'capture', side_effect=['45', '45']), \
+             patch.object(s, 'run', side_effect=s.subprocess.CalledProcessError(1, ['podman'])):
+            with self.assertRaisesRegex(RuntimeError, 'Unable to synchronize exact host RPM builds'):
+                s.sync_packages()
+
 if __name__=='__main__':unittest.main()

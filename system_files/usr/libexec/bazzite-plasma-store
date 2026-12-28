@@ -3,6 +3,7 @@
 import configparser
 import fcntl
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -300,6 +301,104 @@ def version(package, container=False):
         args = ['distrobox', 'enter', '-n', NAME, '--'] + args
     return capture(args)
 
+def package_targets():
+    """Use the running host's exact RPM builds, not the latest repo versions."""
+    targets = {}
+    for package in MATCH:
+        build = capture(['rpm', '-q', '--qf', '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n', package])
+        if not re.fullmatch(r'[0-9]+:[A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+\.[A-Za-z0-9_]+', build):
+            raise RuntimeError(f'Cannot identify a single host RPM build for {package}: {build}')
+        targets[package] = build
+    return targets
+
+
+def versionlock_text(targets):
+    """DNF5 EVR locks, scoped to the host-matched packages."""
+    import json
+    lines = ['version = "1.0"']
+    for name, build in targets.items():
+        lines.extend(['', '[[packages]]', 'name = ' + json.dumps(name),
+                      'comment = "bazzite-plasma-store managed"',
+                      '[[packages.conditions]]', 'key = "evr"', 'comparator = "="',
+                      'value = ' + json.dumps(build.rsplit('.', 1)[0])])
+    return '\n'.join(lines) + '\n'
+
+
+def container_sync(targets, packages):
+    """Run as container root using code supplied by the image helper."""
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+    import tempfile
+    import tomllib
+
+    if not Path('/run/.containerenv').is_file() or os.geteuid() != 0:
+        raise RuntimeError('Expected root inside the dedicated container')
+    lock = Path('/etc/dnf/versionlock.toml')
+    if lock.is_symlink():
+        raise RuntimeError('Refusing symlinked DNF versionlock file')
+    previous = lock.read_bytes() if lock.exists() else None
+    if previous:
+        parsed = tomllib.loads(previous.decode())
+        if (parsed.get('version') != '1.0' or set(parsed) - {'version', 'packages'}
+                or any(entry.get('comment') != 'bazzite-plasma-store managed'
+                       or entry.get('name') not in targets
+                       for entry in parsed.get('packages', []))):
+            raise RuntimeError('Unmanaged DNF version locks in plasma-store; review them before synchronizing')
+
+    def write_lock(data):
+        if data is None:
+            lock.unlink(missing_ok=True)
+            return
+        with tempfile.NamedTemporaryFile(dir=lock.parent, delete=False) as stream:
+            temp = Path(stream.name)
+            try:
+                stream.write(data)
+                stream.flush()
+                os.fchmod(stream.fileno(), 0o644)
+                os.replace(temp, lock)
+            finally:
+                temp.unlink(missing_ok=True)
+
+    # The archive supplies superseded Fedora builds. Never disable signature checks.
+    subprocess.run(['dnf5', 'install', '-y', 'fedora-repos-archive'], check=True)
+    write_lock(versionlock_text(targets).encode())
+    try:
+        specs = [f'{name}-{build}' for name, build in targets.items()]
+        remaining = [name for name in packages if name not in targets]
+        subprocess.run(['dnf5', '--enable-repo=updates-archive', 'install', '-y',
+                        '--setopt=install_weak_deps=False', '--no-best', '--allow-downgrade',
+                        *specs, *remaining], check=True)
+        for name, expected in targets.items():
+            actual = subprocess.check_output(
+                ['rpm', '-q', '--qf', '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n', name],
+                text=True).strip()
+            if actual != expected:
+                raise RuntimeError(f'{name}: expected {expected}, got {actual}')
+    except BaseException:
+        # A failed resolution must not leave a different set of version locks.
+        # RPM transactions are not themselves rolled back by this operation.
+        write_lock(previous)
+        raise
+
+
+def sync_packages():
+    targets = package_targets()
+    host_release = capture(['rpm', '-E', '%fedora'])
+    box_release = capture(['podman', 'exec', NAME, 'rpm', '-E', '%fedora'])
+    if not host_release.isdigit() or host_release != box_release:
+        raise RuntimeError(f'Fedora release mismatch: host {host_release}, container {box_release}; migration is not automated')
+    source = inspect.getsource(versionlock_text) + '\n' + inspect.getsource(container_sync)
+    source += '\nimport json, sys\ncontainer_sync(*json.loads(sys.argv[1]))\n'
+    try:
+        run(['podman', 'exec', '--user', '0', NAME, '/usr/bin/python3', '-c', source,
+             json.dumps([targets, PACKAGES])])
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError('Unable to synchronize exact host RPM builds from Fedora repositories/archive; '
+                           'see DNF output above. No host packages were changed.') from error
+
+
 def check_versions():
     if os.geteuid() == 0:
         raise RuntimeError('Run the storefront as your normal user')
@@ -309,7 +408,7 @@ def check_versions():
     for p in MATCH:
         a, b = version(p), version(p, True)
         if a != b:
-            raise RuntimeError(f'{p}: host {a}, container {b}; update container before launching')
+            raise RuntimeError(f'{p}: host {a}, container {b}; run ujust sync-plasma-store before launching')
 
 def desktop_text(script):
     # Desktop Exec uses double-quote/backslash escaping, not POSIX shell quoting.
@@ -350,11 +449,9 @@ def setup(update=False):
     # Container root only. No sudo or package operations on the host.
     run(['podman','exec','--user','0',NAME,'sh','-c',
          'test -f /run/.containerenv && . /etc/os-release && test "$ID" = fedora'])
-    run(['podman','exec','--user','0',NAME,'dnf','install','-y',
-         '--setopt=install_weak_deps=False',*PACKAGES])
-    if update:
-        run(['podman','exec','--user','0',NAME,'dnf','upgrade','-y',
-             '--setopt=install_weak_deps=False'])
+    # Both initial setup and explicit updates synchronize to the running host.
+    # Never perform an unrestricted upgrade of the managed KDE packages.
+    sync_packages()
     check_versions()
     # Keep the app self-contained even when invoked from a staged source checkout.
     script = path/'plasma-store.py'
@@ -614,7 +711,7 @@ def uninstall():
 if __name__ == '__main__':
     try:
         action, *args = sys.argv[1:] or ['launch']
-        if action in ('setup','update'): setup(action == 'update')
+        if action in ('setup','update','sync'): setup(action != 'setup')
         elif action == 'launch': launch(args)
         elif action == 'inside': inside(args[1:], args[0])
         elif action == 'forward': forward(args)

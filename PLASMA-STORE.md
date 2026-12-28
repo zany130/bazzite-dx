@@ -16,9 +16,11 @@ The launcher opens Discover in the **Plasma Addons** category. Its search field 
 scoped to that category, so a search covers the exposed add-on types together.
 Discover's application-focused Home page may be empty with only KNS enabled.
 
-- `ujust setup-plasma-store update` updates packages in the dedicated container,
-  refreshes the helper and launcher, and downloads a new Installed-page plugin
-  when one is published for the installed Discover version.
+- `ujust sync-plasma-store` synchronizes the dedicated container to the running
+  host's exact RPM builds for the compatibility-checked libraries, refreshes the
+  helper and launcher, and downloads a matching Installed-page plugin when published.
+  `ujust setup-plasma-store update` is a backward-compatible alias. Initial setup
+  uses the same synchronization logic.
 - `ujust setup-plasma-store uninstall` removes the launcher only. It retains the
   container, helper/configuration files, KNS registries, and all installed add-ons.
 - Running setup again restores the launcher. Removing the container or add-ons
@@ -39,8 +41,26 @@ per-launch configuration view uses approved host `.knsrc` definitions while
 keeping Qt/KDE libraries and native package structures inside the container.
 Native installation writes to the shared user's add-on directories. Matching
 KDE package versions are checked before launch; a mismatch stops the launcher
-instead of updating host libraries. A host image upgrade may require a container
-update, and Fedora-release migration is not automated.
+instead of updating host libraries. After a host update or rollback, boot the
+intended deployment and run `ujust sync-plasma-store`. Synchronization installs
+`fedora-repos-archive` and enables `updates-archive` for its DNF5 transaction,
+requests the host's exact epoch/version/release/architecture for each checked
+package together, and locks their EVRs in the container's DNF5 versionlock file.
+It can therefore upgrade or downgrade these packages. No host packages are
+modified, and no package is skipped if an exact build is unavailable. Non-Fedora
+host builds or incompatible dependencies may make synchronization fail. The
+previous lock file is restored on failure; this does not roll back an RPM
+transaction that has already completed. Existing unmanaged versionlock entries
+are not overwritten; review them before retrying.
+
+Normal DNF/Topgrade upgrades respect these locks and can update unrelated
+packages, subject to dependency constraints. The managed libraries receive
+updates only when their host counterparts change and synchronization succeeds;
+this may delay security fixes. Until the first successful sync, exclude this
+container from general upgrades. Close the store before any external package
+transaction; the launch lock only coordinates this helper's actions. Fedora-release
+migration is not automated. Live upgrade/downgrade and Topgrade acceptance testing
+are still required.
 
 Approved adoption commands and constrained KNS dependency resolution use
 `distrobox-host-exec` with argument-preserving forwarding. Arbitrary external
