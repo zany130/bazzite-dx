@@ -60,7 +60,7 @@ cat > /etc/yum.repos.d/gundulabs.repo <<'EOF'
 name=Gundu Labs
 baseurl=https://packages.gundulabs.com/rpm/fedora/$releasever/$basearch
 enabled=0
-includepkgs=gaze
+includepkgs=gaze,gaze-gui,gaze-kde
 pkg_gpgcheck=1
 repo_gpgcheck=1
 gpgkey=https://packages.gundulabs.com/keys/gundulabs-repo.asc
