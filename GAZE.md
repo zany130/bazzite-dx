@@ -7,6 +7,13 @@ Open **Gaze** or **Gaze Settings** from the application menu, or **Gaze**
 under System Administration in KDE System Settings. No face or password
 is stored in the image. Authentication is opt-in.
 
+## Before updating from #353 or #354
+
+On the old image, run `ujust disable-gaze-polkit` and `ujust disable-gaze-sudo`
+for the services you enabled. After rebooting into the new image, run the
+corresponding enable recipes again. Disabling these services keeps your
+enrolled faces.
+
 ## Setup on KDE
 
 Use your regular desktop account. Keep a working password and a terminal open
@@ -72,10 +79,6 @@ enabled. Turning it off later allows a face match alone to approve a fresh
 sudo or Polkit request.** Gaze handles confirmation at runtime. The recipes
 do not monitor later configuration or PAM policy changes. Review local
 overrides after system updates.
-
-**Upgrading from #353 or #354:** rerun each previously enabled service's
-enable recipe to replace its old guard. Until then, those entries fall
-back to passwords. The disable recipes also recognize the old entries.
 
 ## Optional sudo and askpass
 
@@ -157,7 +160,7 @@ command such as `id -u` and your existing graphical askpass helper:
   This restores the original local service or removes the generated vendor
   copy. It refuses to discard manual edits. In that case review
   the affected `/etc/pam.d/polkit-1` or `/etc/pam.d/sudo` and remove only
-  the managed header and two auth lines (three on older images). Use the authenticated root
+  the managed header and two auth lines. Use the authenticated root
   terminal if sudo recovery is needed.
 - To remove enrollment too, use `gaze remove-face PROFILE` with your enrolled profile name before
   `sudo systemctl disable --now gazed.service`. Turn off Bitwarden system

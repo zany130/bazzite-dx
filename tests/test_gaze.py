@@ -74,18 +74,13 @@ class GazeTest(unittest.TestCase):
         self.invoke("disable", "sudo")
         self.assertEqual((self.local / "sudo").read_text(), STACK)
 
-    def test_legacy_migration_and_manual_edits(self):
-        import hashlib
-        digest = hashlib.sha256(STACK.encode()).hexdigest()
+    def test_disable_preserves_manual_edits(self):
         sudo = self.local / "sudo"
-        sudo.write_text(f"# bazzite-dx-gaze local 1000 {digest}\n"
-                        "auth [success=ignore default=2] pam_succeed_if.so quiet uid = 1000\n"
-                        "auth [success=ignore default=1] pam_exec.so quiet /usr/libexec/bazzite-dx-gaze guard\n"
-                        "auth sufficient pam_gaze.so\n" + STACK)
         self.invoke("enable", "sudo")
-        self.assertNotIn("pam_exec", sudo.read_text())
-        sudo.write_text(sudo.read_text() + "# changed\n")
+        edited = sudo.read_text() + "# changed\n"
+        sudo.write_text(edited)
         self.invoke("disable", "sudo", False)
+        self.assertEqual(sudo.read_text(), edited)
 
     def test_recipes_imported_once(self):
         stage = (ROOT / "build_files/stages/08-services.sh").read_text()

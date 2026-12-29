@@ -73,12 +73,9 @@ _gaze-pam action service:
     tmp=$(mktemp /etc/pam.d/.gaze.XXXXXX)
     trap 'rm -f "$tmp"' EXIT
     if grep -q '^# bazzite-dx-gaze ' "$src"; then
-        # The previous release used a fourth line for its external guard.
         read -r _ marker origin owner digest < "$src"
         [[ $marker == bazzite-dx-gaze && $owner == "$SUDO_UID" ]]
-        skip=4
-        if sed -n '3p' "$src" | grep -q 'pam_exec.so'; then skip=5; fi
-        tail -n +"$skip" "$src" > "$tmp"
+        tail -n +4 "$src" > "$tmp"
         [[ $(sha256sum < "$tmp") == "$digest  -" ]] || { echo "Review edits in $src" >&2; exit 1; }
         if [[ $origin == vendor ]]; then
             [[ -f $vendor ]]
