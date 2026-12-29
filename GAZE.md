@@ -17,7 +17,7 @@ downloads require internet access.
    your machine. Choose your physical camera, review and save the settings,
    then follow the native `gaze setup` enrollment and recognition test. Avoid virtual cameras
    such as OBS. Setup leaves PAM alone.
-   For Polkit or sudo, select maximum security, RGB and IR cameras, and
+   For Polkit or sudo, we recommend maximum security, RGB and IR cameras, and
    IR liveness before enrolling. Keep liveness, TPM template encryption,
    elevation confirmation and SSH blocking on, with no fallback cameras
    or trusted SSH hosts. Changing models may require re-enrollment.
@@ -64,19 +64,18 @@ and limited to those three packages. Dependencies come from the normal image
 repositories. Gaze scriptlets are skipped during the image build so no PAM
 services are modified or greeter policies installed automatically.
 Check versions with `rpm -q gaze gaze-gui gaze-kde`.
-No SELinux exceptions are added. A failed guard skips the face path. Setup
-refuses unknown PAM layouts, mandatory factors and lockout modules. Review
-those manually rather than removing existing protections. A local PAM file
-shadows the vendor file. Recheck after Polkit or sudo updates and disable/re-enable
-to refresh a copied vendor stack. Restart gazed after configuration changes. For Polkit and sudo, the small `gaze-elevation` shell helper checks the live
-settings through Gaze's CLI and skips face authentication if confirmation
-is disabled or unavailable. These services need individual PAM overrides
-because the Fedora authselect profile changes shared authentication.
+No SELinux exceptions are added. The enable recipes check Gaze's
+`auth.require_confirmation_elevation` and `auth.abort_if_ssh` settings,
+then add two PAM lines for your account to the selected service only.
+The original password stack stays in place. **Keep elevation confirmation
+enabled. Turning it off later allows a face match alone to approve a fresh
+sudo or Polkit request.** Gaze handles confirmation at runtime. The recipes
+do not monitor later configuration or PAM policy changes. Review local
+overrides after system updates.
 
-**Upgrading from #353 or #354:** run the enable recipe again for each
-previously enabled service to replace its old Python guard. Until then
-the old PAM entries fall back to passwords. The disable recipes also
-recognize those old entries.
+**Upgrading from #353 or #354:** rerun each previously enabled service's
+enable recipe to replace its old guard. Until then, those entries fall
+back to passwords. The disable recipes also recognize the old entries.
 
 ## Optional sudo and askpass
 
@@ -106,11 +105,9 @@ and [its confirmation implementation](https://github.com/GunduLabs/gaze/blob/v0.
   confirmation. A helper that cancels the entire PAM conversation may require
   a fresh invocation for password fallback. Never use an askpass helper
   that automatically answers or caches confirmation responses. An actual
-  graphical test on Bazzite is still required. When sudo exports a custom
-  prompt override to PAM, the face path is skipped. A custom
+  graphical test on Bazzite is still required. Avoid custom prompts that hide
+  the confirmation message. A custom
   `pam_askpass_service` may use a different PAM stack; `sudo-i` is not managed.
-  The guard also refuses sudo when the live daemon reports it as an internal
-  Gaze client (which uses a different confirmation protocol).
 - [Sudo's normal timestamp caching](https://man7.org/linux/man-pages/man5/sudoers.5.html)
   is unchanged. A valid timestamp, NOPASSWD rule, or other existing exemption
   can authorize a command without calling PAM. This means neither a scan nor
@@ -160,7 +157,7 @@ command such as `id -u` and your existing graphical askpass helper:
   This restores the original local service or removes the generated vendor
   copy. It refuses to discard manual edits. In that case review
   the affected `/etc/pam.d/polkit-1` or `/etc/pam.d/sudo` and remove only
-  the managed header and three auth lines. Use the authenticated root
+  the managed header and two auth lines (three on older images). Use the authenticated root
   terminal if sudo recovery is needed.
 - To remove enrollment too, use `gaze remove-face PROFILE` with your enrolled profile name before
   `sudo systemctl disable --now gazed.service`. Turn off Bitwarden system

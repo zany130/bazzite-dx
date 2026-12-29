@@ -1,6 +1,7 @@
-"""Exercise the shipped Gaze recipes and PAM helper in a private directory."""
+"""Exercise the shipped Gaze recipes and PAM rules in a private directory."""
 
 import os
+import textwrap
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 USR = ROOT / "system_files/usr"
-HELPER = USR / "libexec/gaze-elevation"
+RECIPES = USR / "share/ublue-os/just/87-bazzite-gaze.just"
 STACK = "#%PAM-1.0\nauth include system-auth\naccount include system-auth\nsession required pam_limits.so\n"
 
 
@@ -24,30 +25,22 @@ class GazeTest(unittest.TestCase):
         (self.vendor / "polkit-1").write_text(STACK)
         self.shared = self.local / "system-auth"
         self.shared.write_text("auth sufficient pam_unix.so\nauth required pam_deny.so\n")
-        self.helper = self.local / "helper"
-        script = HELPER.read_text().replace("/etc/pam.d", str(self.local)).replace(
-            "/usr/lib/pam.d", str(self.vendor)).replace("$EUID", "0").replace(
-            "export PATH=", f"export PATH={self.local}:")
-        self.helper.write_text(script)
+        self.script = textwrap.dedent(RECIPES.read_text().split("_gaze-pam action service:\n")[1])
+        self.script = self.script.replace("/etc/pam.d", str(self.local)).replace(
+            "/usr/lib/pam.d", str(self.vendor)).replace("sudo bash", "bash")
         for name, body in {
             "getenforce": 'echo "${MODE:-Enforcing}"',
             "restorecon": "true",
-            "busctl": """echo '{"type":"as","data":[]}'""",
-            "gaze": """case "$3" in
-                auth.require_confirmation_elevation) echo "${CONFIRM:-true}" ;;
-                auth.ssh_trusted_hosts) echo '[]' ;;
-                security.level) echo maximum ;;
-                cameras.*) echo camera ;;
-                *) echo true ;;
-            esac""",
+            "gaze": 'if [[ $1 == test ]]; then exit 0; fi; echo "${CONFIRM:-true}"',
         }.items():
             tool = self.local / name
             tool.write_text("#!/bin/bash\n" + body + "\n")
             tool.chmod(0o755)
 
     def invoke(self, action, service, success=True, **env):
-        result = subprocess.run(["bash", "-p", self.helper, action, service],
-                                env={"SUDO_UID": "1000", "PAM_SERVICE": service, **env},
+        script = self.script.replace("{{quote(action)}}", action).replace("{{quote(service)}}", service)
+        result = subprocess.run(["bash", "-c", script],
+                                env={"SUDO_UID": "1000", "PATH": f"{self.local}:/usr/bin", **env},
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, success, result.stderr)
 
@@ -60,28 +53,23 @@ class GazeTest(unittest.TestCase):
             stack = (self.local / service).read_text()
             self.assertTrue(stack.endswith(STACK))
             self.assertEqual(stack.count("auth sufficient pam_gaze.so"), 1)
-            self.invoke("guard", service)
-            self.invoke("guard", service, False, CONFIRM="false")
-            self.invoke("guard", service, False, MODE="Permissive")
-            self.invoke("guard", service, False, PAM_RHOST="remote")
+            self.assertNotIn("pam_exec", stack)
             self.invoke("enable", service, False, SUDO_UID="1001")
-        self.invoke("guard", "sudo", False, SUDO_PROMPT="custom")
         self.invoke("enable", "sshd", False)
         self.assertEqual(ssh.read_text(), STACK)
         self.invoke("disable", "sudo")
         self.assertEqual((self.local / "sudo").read_text(), STACK)
-        self.invoke("guard", "polkit-1")
+        self.assertIn("pam_gaze.so", (self.local / "polkit-1").read_text())
         self.invoke("disable", "polkit-1")
         self.assertFalse((self.local / "polkit-1").exists())
 
     def test_changed_policy_and_unavailable_daemon(self):
         self.invoke("enable", "sudo", False, CONFIRM="false")
-        self.invoke("enable", "sudo")
+        self.invoke("enable", "sudo", False, MODE="Permissive")
         (self.local / "gaze").rename(self.local / "offline")
-        self.invoke("guard", "sudo", False)
+        self.invoke("enable", "sudo", False)
         (self.local / "offline").rename(self.local / "gaze")
         self.shared.write_text("auth required pam_faillock.so preauth\n" + self.shared.read_text())
-        self.invoke("guard", "sudo", False)
         self.invoke("enable", "polkit-1", False)
         self.invoke("disable", "sudo")
         self.assertEqual((self.local / "sudo").read_text(), STACK)
@@ -95,9 +83,8 @@ class GazeTest(unittest.TestCase):
                         "auth [success=ignore default=1] pam_exec.so quiet /usr/libexec/bazzite-dx-gaze guard\n"
                         "auth sufficient pam_gaze.so\n" + STACK)
         self.invoke("enable", "sudo")
-        self.assertIn("gaze-elevation guard sudo", sudo.read_text())
+        self.assertNotIn("pam_exec", sudo.read_text())
         sudo.write_text(sudo.read_text() + "# changed\n")
-        self.invoke("guard", "sudo", False)
         self.invoke("disable", "sudo", False)
 
     def test_recipes_imported_once(self):
@@ -114,7 +101,7 @@ class GazeTest(unittest.TestCase):
         recipes = (USR / "share/ublue-os/just/87-bazzite-gaze.just").read_text()
         for name in ("setup-gaze", "enable-gaze-polkit", "disable-gaze-polkit", "setup-bitwarden-polkit",
                      "enable-gaze-sudo", "disable-gaze-sudo"):
-            self.assertIn(f"\n{name}:\n", recipes)
+            self.assertIn(f"\n{name}:", recipes)
 
     def test_bitwarden_policy_has_no_cache(self):
         xml = ET.parse(USR / "share/polkit-1/actions/com.bitwarden.Bitwarden.policy")
@@ -151,11 +138,11 @@ class GazeTest(unittest.TestCase):
         self.assertIn("disable-gaze-lockscreen:\n    sudo gaze-kde-pam disable", recipes)
         self.assertNotIn("gaze-kde-pam enable-login", recipes)
         self.assertIn("    gaze config\n    gaze setup", recipes)
-        self.assertNotIn("bazzite-dx-gaze", recipes)
+        self.assertNotIn("/usr/libexec/", recipes)
 
     def test_real_linux_pam_branching_with_stub_match(self):
         # Private PAM config, never touch the runner's real services. Use the
-        # actual jump controls, substituting only the guard and face verdict.
+        # actual jump controls, substituting only the face verdict.
         import ctypes as c
         import pwd
         try:
@@ -168,16 +155,14 @@ class GazeTest(unittest.TestCase):
         fallback = self.local / "password-requested"
         for service in ("polkit-1", "sudo"):
             self.invoke("enable", service)
-            block = (self.local / service).read_text().splitlines()[1:4]
-            for user, guard, face, expect_password in [
-                (uid, "true", "permit", False),
-                (uid + 1, "true", "permit", True),
-                (uid, "false", "permit", True),
-                (uid, "true", "deny", True),
+            block = (self.local / service).read_text().splitlines()[1:3]
+            for user, face, expect_password in [
+                (uid, "permit", False),
+                (uid + 1, "permit", True),
+                (uid, "deny", True),
             ]:
                 fallback.unlink(missing_ok=True)
                 rules = ("\n".join(block) + "\n").replace("uid = 1000", f"uid = {user}")
-                rules = rules.replace(f"/usr/libexec/gaze-elevation guard {service}", f"/bin/{guard}")
                 rules = rules.replace("pam_gaze.so", f"pam_{face}.so")
                 # Observe dispatch directly. Restricted sandbox audit failures
                 # can change the overall result even for pam_permit alone.
