@@ -2,7 +2,8 @@
 # Install the base RPM only. No desktop extensions, shared authselect profile
 # or greeter policy. Enrollment and polkit activation happen after boot.
 set -euo pipefail
-# shellcheck source=build_files/lib/common.sh
+# Common helpers are mounted under /ctx at build time.
+# shellcheck disable=SC1091
 source "$(dirname "$0")/lib/common.sh"
 [[ "$(rpm -E '%{fedora}.%{_arch}')" == 45.x86_64 ]] || {
     echo "Review the pinned Gaze release for this Fedora version/architecture." >&2
