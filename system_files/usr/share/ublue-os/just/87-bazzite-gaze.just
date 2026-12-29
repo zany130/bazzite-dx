@@ -1,10 +1,10 @@
 # Start Gaze and enroll the current desktop user without changing PAM
 [group('system')]
 setup-gaze:
-    sudo /usr/libexec/bazzite-dx-gaze start
+    test "$(getenforce)" = Enforcing
+    sudo systemctl enable --now gazed.service
     gaze config
-    gaze add-face default
-    gaze test
+    gaze setup
 
 # Enable hands-free KDE lock-screen face authentication
 [group('system')]
@@ -21,12 +21,12 @@ disable-gaze-lockscreen:
 [group('system')]
 enable-gaze-polkit:
     gaze test
-    sudo /usr/libexec/bazzite-dx-gaze enable
+    sudo /usr/libexec/gaze-elevation enable polkit-1
 
 # Restore password authentication without deleting enrolled faces
 [group('system')]
 disable-gaze-polkit:
-    sudo /usr/libexec/bazzite-dx-gaze disable
+    sudo /usr/libexec/gaze-elevation disable polkit-1
 
 # Check Bitwarden's host policy and show the remaining desktop preference
 [group('system')]
@@ -39,11 +39,11 @@ setup-bitwarden-polkit:
 enable-gaze-sudo:
     @echo 'Only enable with trusted local processes and askpass helpers. Sudo caching remains unchanged; see GAZE.md.'
     gaze test
-    sudo /usr/libexec/bazzite-dx-gaze enable sudo
+    sudo /usr/libexec/gaze-elevation enable sudo
     sudo -k
 
 # Restore the original sudo PAM stack and invalidate the current sudo timestamp
 [group('system')]
 disable-gaze-sudo:
-    sudo /usr/libexec/bazzite-dx-gaze disable sudo
+    sudo /usr/libexec/gaze-elevation disable sudo
     sudo -k

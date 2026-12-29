@@ -15,7 +15,7 @@ downloads require internet access.
 
 1. Run `ujust setup-gaze` to start the daemon and open `gaze config` on
    your machine. Choose your physical camera, review and save the settings,
-   then follow the enrollment and recognition test. Avoid virtual cameras
+   then follow the native `gaze setup` enrollment and recognition test. Avoid virtual cameras
    such as OBS. Setup leaves PAM alone.
    For Polkit or sudo, select maximum security, RGB and IR cameras, and
    IR liveness before enrolling. Keep liveness, TPM template encryption,
@@ -68,9 +68,15 @@ No SELinux exceptions are added. A failed guard skips the face path. Setup
 refuses unknown PAM layouts, mandatory factors and lockout modules. Review
 those manually rather than removing existing protections. A local PAM file
 shadows the vendor file. Recheck after Polkit or sudo updates and disable/re-enable
-to refresh a copied vendor stack. Restart gazed after configuration changes. For Polkit and sudo, enablement and every face attempt
-check both the file and the running daemon. If the daemon cannot confirm safe
-settings, the face option stays unavailable.
+to refresh a copied vendor stack. Restart gazed after configuration changes. For Polkit and sudo, the small `gaze-elevation` shell helper checks the live
+settings through Gaze's CLI and skips face authentication if confirmation
+is disabled or unavailable. These services need individual PAM overrides
+because the Fedora authselect profile changes shared authentication.
+
+**Upgrading from #353 or #354:** run the enable recipe again for each
+previously enabled service to replace its old Python guard. Until then
+the old PAM entries fall back to passwords. The disable recipes also
+recognize those old entries.
 
 ## Optional sudo and askpass
 
@@ -156,6 +162,6 @@ command such as `id -u` and your existing graphical askpass helper:
   the affected `/etc/pam.d/polkit-1` or `/etc/pam.d/sudo` and remove only
   the managed header and three auth lines. Use the authenticated root
   terminal if sudo recovery is needed.
-- To remove enrollment too, use `gaze remove-face default` before
+- To remove enrollment too, use `gaze remove-face PROFILE` with your enrolled profile name before
   `sudo systemctl disable --now gazed.service`. Turn off Bitwarden system
   authentication in its desktop settings if desired.
