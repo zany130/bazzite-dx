@@ -2,6 +2,7 @@
 [group('system')]
 setup-gaze:
     sudo /usr/libexec/bazzite-dx-gaze start
+    gaze config
     gaze add-face default
     gaze test
 

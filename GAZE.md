@@ -10,14 +10,17 @@ is stored in the image. Authentication is opt-in.
 ## Setup on KDE
 
 Use your regular desktop account. Keep a working password and a terminal open
-while testing. The defaults target the Lenovo Performance Camera (17ef:4839)
-by USB ID, with both RGB and IR, maximum security, liveness checks and
-TPM-encrypted templates. The initial model downloads require internet access.
-If the IR sensor or emitter fails, check `gaze doctor` and the two camera
-selectors in `/etc/gaze/config.toml`. Do not enroll OBS or another virtual camera.
+while testing. The image keeps Gaze's upstream defaults. The initial model
+downloads require internet access.
 
-1. Run `ujust setup-gaze` to start the daemon, enroll a profile named
-   `default` and test recognition. This does not enable any PAM service.
+1. Run `ujust setup-gaze` to start the daemon and open `gaze config` on
+   your machine. Choose your physical camera, review and save the settings,
+   then follow the enrollment and recognition test. Avoid virtual cameras
+   such as OBS. Setup leaves PAM alone.
+   For Polkit or sudo, select maximum security, RGB and IR cameras, and
+   IR liveness before enrolling. Keep liveness, TPM template encryption,
+   elevation confirmation and SSH blocking on, with no fallback cameras
+   or trusted SSH hosts. Changing models may require re-enrollment.
    For an existing enrollment use `gaze test` instead of adding it again.
    You can also manage enrollment using the graphical app or KDE settings.
    Run `ujust enable-gaze-lockscreen` to enable hands-free lock-screen unlock
@@ -54,8 +57,8 @@ not replace individual SSH signing approvals. Sudo and sudo askpass keep
 their existing authentication unless separately enabled below. SSH, login and KWallet are unchanged by default. Lock-screen authentication is a separate opt-in.
 An open remote session may cause Gaze to fall back to a password.
 
-Do not select Gaze's global authselect profile. Each build selects matching
-Gaze, GUI and KDE RPMs from the official Gundu Labs Fedora repository. DNF
+Do not select Gaze's global authselect profile. DNF selects the Gaze, GUI
+and KDE RPMs from the official Gundu Labs Fedora repository. DNF
 verifies the signed metadata and RPMs. The repository is disabled by default
 and limited to those three packages. Dependencies come from the normal image
 repositories. Gaze scriptlets are skipped during the image build so no PAM
@@ -65,7 +68,7 @@ No SELinux exceptions are added. A failed guard skips the face path. Setup
 refuses unknown PAM layouts, mandatory factors and lockout modules. Review
 those manually rather than removing existing protections. A local PAM file
 shadows the vendor file. Recheck after Polkit or sudo updates and disable/re-enable
-to refresh a copied vendor stack. Restart gazed after configuration changes. Enablement and every face attempt
+to refresh a copied vendor stack. Restart gazed after configuration changes. For Polkit and sudo, enablement and every face attempt
 check both the file and the running daemon. If the daemon cannot confirm safe
 settings, the face option stays unavailable.
 

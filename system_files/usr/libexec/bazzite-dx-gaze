@@ -45,13 +45,14 @@ def check_config(data):
         raise ValueError("Review /etc/gaze/config.toml against GAZE.md; unsafe settings.")
 
 
-def check_host():
+def check_host(*, enrolling=False):
     if ENFORCING.read_text().strip() != "1":
         raise ValueError("SELinux must be enforcing.")
     info = CONFIG.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_mode & 0o022:
         raise ValueError("Unsafe Gaze configuration ownership or permissions.")
-    check_config(tomllib.loads(CONFIG.read_text()))
+    if not enrolling:
+        check_config(tomllib.loads(CONFIG.read_text()))
 
 
 def check_live_config(service="polkit-1"):
@@ -191,9 +192,6 @@ def change(enable, uid=None, service="polkit-1"):
 
 def main(action, service="polkit-1"):
     check_service(service)
-    if action == "check-config":
-        check_config(tomllib.loads(CONFIG.read_text()))
-        return
     if action == "guard":
         # pam_exec supplies PAM_SERVICE. Existing Polkit overrides use the
         # same argument-less guard, so they keep working after an update.
@@ -216,7 +214,7 @@ def main(action, service="polkit-1"):
         return
     if action not in ("start", "enable"):
         raise ValueError("Unknown action")
-    check_host()
+    check_host(enrolling=action == "start")
     uid = os.environ.get("SUDO_UID", "")
     if not uid.isdecimal() or int(uid) < 1000:
         raise ValueError("Run the recipe as your normal desktop user.")

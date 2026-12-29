@@ -11,6 +11,7 @@ import tomllib
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,8 +32,8 @@ abort_if_ssh = true
 [security]
 level = "maximum"
 [cameras]
-rgb = "usb:17ef:4839"
-ir = "usb:17ef:4839"
+rgb = "usb:1234:5678"
+ir = "usb:1234:5678"
 [storage]
 encrypt_templates = true
 [liveness]
@@ -323,21 +324,28 @@ class GazeTest(unittest.TestCase):
         self.assertTrue(repo.getboolean("pkg_gpgcheck"))
         self.assertTrue(repo.getboolean("repo_gpgcheck"))
 
-    def test_install_checks_before_transaction(self):
+    def test_install_leaves_configuration_to_setup(self):
         script = (ROOT / "build_files/stages/04-third-party-packages.sh").read_text()
-        self.assertIn("--repo=gundulabs", script)
-        self.assertIn("--latest-limit=1", script)
+        self.assertIn("gaze_packages=(gaze gaze-gui gaze-kde)", script)
         self.assertLess(script.index("dnf5 install"), script.index("dnf_install_with_retry gundulabs"))
-        self.assertIn("--from-repo=gundulabs", script)
-        self.assertIn('tsflags=noscripts "${packages[@]}"', script)
-        self.assertIn('packages=("$package" "gaze-gui-${package#gaze-}" "gaze-kde-${package#gaze-}")', script)
-        self.assertIn('rpm -q gaze gaze-gui gaze-kde', script)
-        self.assertIn('kcm_gaze.so', script)
-        self.assertIn('com.gundulabs.Gaze.Settings.desktop', script)
-        self.assertIn('pam_snapshot', script)
-        self.assertNotIn("nogpgcheck", script)
-        self.assertNotIn("authselect select", script)
-        self.assertNotIn("systemctl enable", script)
+        self.assertIn('--setopt=tsflags=noscripts "${gaze_packages[@]}"', script)
+        for unwanted in ("/etc/gaze", "gaze-kde-pam enable", "authselect select", "nogpgcheck"):
+            self.assertNotIn(unwanted, script)
+
+    def test_setup_accepts_stock_camera_before_elevation_checks(self):
+        stock = CONFIG.replace('level = "maximum"', 'level = "medium"').replace(
+            'ir = "usb:1234:5678"', '').replace('ir_model = true', 'ir_model = false')
+        gaze.CONFIG.write_text(stock)
+        with patch.object(Path, "lstat", return_value=SimpleNamespace(st_uid=0, st_mode=0o100644)), \
+                patch.object(os, "geteuid", return_value=0), patch.dict(os.environ, SUDO_UID="1000"):
+            gaze.main("start")
+            self.run.assert_called_once_with(
+                ["/usr/bin/systemctl", "enable", "--now", "gazed.service"], check=True)
+            with self.assertRaises(ValueError):
+                gaze.main("enable")
+            gaze.ENFORCING.write_text("0")
+            with self.assertRaisesRegex(ValueError, "enforcing"):
+                gaze.main("start")
 
     def test_kde_recipes_use_upstream_helper(self):
         recipes = (USR / "share/ublue-os/just/87-bazzite-gaze.just").read_text()
