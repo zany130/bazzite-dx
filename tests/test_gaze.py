@@ -317,7 +317,7 @@ class GazeTest(unittest.TestCase):
         repo = config["gundulabs"]
         self.assertEqual(repo["baseurl"], "https://packages.gundulabs.com/rpm/fedora/$releasever/$basearch")
         self.assertEqual(repo["gpgkey"], "https://packages.gundulabs.com/keys/gundulabs-repo.asc")
-        self.assertEqual(repo["includepkgs"], "gaze")
+        self.assertEqual(repo["includepkgs"], "gaze,gaze-gui,gaze-kde")
         self.assertFalse(repo.getboolean("enabled"))
         self.assertFalse(repo.getboolean("skip_if_unavailable"))
         self.assertTrue(repo.getboolean("pkg_gpgcheck"))
@@ -329,10 +329,21 @@ class GazeTest(unittest.TestCase):
         self.assertIn("--latest-limit=1", script)
         self.assertLess(script.index("dnf5 install"), script.index("dnf_install_with_retry gundulabs"))
         self.assertIn("--from-repo=gundulabs", script)
-        self.assertIn('tsflags=noscripts "$package"', script)
+        self.assertIn('tsflags=noscripts "${packages[@]}"', script)
+        self.assertIn('packages=("$package" "gaze-gui-${package#gaze-}" "gaze-kde-${package#gaze-}")', script)
+        self.assertIn('rpm -q gaze gaze-gui gaze-kde', script)
+        self.assertIn('kcm_gaze.so', script)
+        self.assertIn('com.gundulabs.Gaze.Settings.desktop', script)
+        self.assertIn('pam_snapshot', script)
         self.assertNotIn("nogpgcheck", script)
         self.assertNotIn("authselect select", script)
         self.assertNotIn("systemctl enable", script)
+
+    def test_kde_recipes_use_upstream_helper(self):
+        recipes = (USR / "share/ublue-os/just/87-bazzite-gaze.just").read_text()
+        self.assertIn("enable-gaze-lockscreen:\n    gaze test\n    sudo gaze-kde-pam enable --force", recipes)
+        self.assertIn("disable-gaze-lockscreen:\n    sudo gaze-kde-pam disable", recipes)
+        self.assertNotIn("gaze-kde-pam enable-login", recipes)
 
     def test_real_linux_pam_branching_with_stub_match(self):
         # Private PAM config, never touch the runner's real services. Use the

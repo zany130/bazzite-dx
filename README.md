@@ -258,7 +258,7 @@ waypipe ssh user@host application
 
 ## Authentication and permissions
 
-[Optional Gaze face authentication](GAZE.md) supports confirmed Polkit prompts and Bitwarden Desktop system unlock. Enrollment and activation are separate. Sudo (including askpass) is a separate opt-in; SSH, desktop login and KWallet are unchanged.
+[Optional Gaze face authentication](GAZE.md) includes the official desktop app and KDE System Settings module, with opt-in lock-screen, Polkit, Bitwarden and sudo authentication. SSH, desktop login and KWallet are unchanged by default.
 
 This image includes personal policy changes worth reviewing before adopting it:
 

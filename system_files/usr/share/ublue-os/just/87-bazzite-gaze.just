@@ -5,6 +5,17 @@ setup-gaze:
     gaze add-face default
     gaze test
 
+# Enable hands-free KDE lock-screen face authentication
+[group('system')]
+enable-gaze-lockscreen:
+    gaze test
+    sudo gaze-kde-pam enable --force
+
+# Disable lock-screen face authentication without removing enrollment
+[group('system')]
+disable-gaze-lockscreen:
+    sudo gaze-kde-pam disable
+
 # Verify recognition, then enable confirmed face authentication for Polkit
 [group('system')]
 enable-gaze-polkit:

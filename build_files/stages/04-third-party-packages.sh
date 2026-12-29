@@ -14,8 +14,7 @@ fi
     sbctl \
     topgrade
 
-# Gaze: resolve once per image build. Use the same version for the dependency
-# query and the final install even if the upstream repository changes.
+# Gaze: install the matching daemon, desktop app and KDE integration RPMs.
 (
     query=(dnf5 -y --repo=gundulabs)
     package="$("${query[@]}" --refresh repoquery --available --latest-limit=1 \
@@ -25,20 +24,27 @@ fi
         exit 1
     fi
 
+    packages=("$package" "gaze-gui-${package#gaze-}" "gaze-kde-${package#gaze-}")
+
     pam_snapshot() {
         find /etc/pam.d /usr/lib/pam.d -type f -print0 | sort -z | xargs -0 -r sha256sum
     }
     before="$(pam_snapshot)"
-    # Resolve dependencies normally before suppressing Gaze's greeter-policy
-    # postinstall script. No other RPM should need noscripts.
-    requires="$("${query[@]}" repoquery --available --requires "$package")"
+    # Install dependencies normally. Skip Gaze scriptlets so lock-screen
+    # and greeter PAM changes remain explicit runtime choices.
+    requires="$("${query[@]}" repoquery --available --requires "${packages[@]}")"
     mapfile -t deps < <(grep -Ev '^(rpmlib\(|$)' <<< "$requires")
     (( ${#deps[@]} )) || { echo 'No Gaze dependencies found' >&2; exit 1; }
     dnf5 install -y --setopt=install_weak_deps=False -- "${deps[@]}"
     dnf_install_with_retry gundulabs --from-repo=gundulabs \
-        --setopt=install_weak_deps=False --setopt=tsflags=noscripts "$package"
+        --setopt=install_weak_deps=False --setopt=tsflags=noscripts "${packages[@]}"
     [[ "$(pam_snapshot)" == "$before" ]] || { echo 'PAM changed installing Gaze' >&2; exit 1; }
-    rpm -q gaze
+    rpm -q gaze gaze-gui gaze-kde
+    test -x /usr/bin/gaze-gui
+    test -x /usr/bin/gaze-kde-pam
+    test -f /usr/share/applications/com.gundulabs.Gaze.desktop
+    test -f /usr/share/applications/com.gundulabs.Gaze.Settings.desktop
+    test -f /usr/lib64/qt6/plugins/plasma/kcms/systemsettings/kcm_gaze.so
     test -x /usr/bin/gaze
     test -x /usr/bin/gazed
     test -f /usr/lib64/security/pam_gaze.so

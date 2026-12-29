@@ -1,8 +1,11 @@
-# Confirmed face authentication for Polkit, Bitwarden and sudo
+# Gaze face authentication on KDE
 
 The image includes [Gaze](https://gaze.gundulabs.com/main/guide/installation.html)
 and the [Bitwarden Linux unlock policy](https://github.com/bitwarden/clients/blob/e941fc449b48b452bdf1164ca508bd5d95c7f53d/apps/desktop/resources/com.bitwarden.desktop.policy).
-No face or password is stored in the image. The feature is off until enabled.
+The full KDE integration is installed: `gaze`, `gaze-gui` and `gaze-kde`.
+Open **Gaze** or **Gaze Settings** from the application menu, or **Gaze**
+under System Administration in KDE System Settings. No face or password
+is stored in the image. Authentication is opt-in.
 
 ## Setup on KDE
 
@@ -16,6 +19,14 @@ selectors in `/etc/gaze/config.toml`. Do not enroll OBS or another virtual camer
 1. Run `ujust setup-gaze` to start the daemon, enroll a profile named
    `default` and test recognition. This does not enable any PAM service.
    For an existing enrollment use `gaze test` instead of adding it again.
+   You can also manage enrollment using the graphical app or KDE settings.
+   Run `ujust enable-gaze-lockscreen` to enable hands-free lock-screen unlock
+   or turn on Lock Screen in Gaze's KDE settings. Password unlock remains
+   available. Keep `require_confirmation_lock_screen = false` for hands-free
+   unlock; KDE's biometric slot cannot accept post-match confirmation.
+   To turn it off, run `ujust disable-gaze-lockscreen` or use the KCM switch.
+   Gaze's official helper manages the PAM changes. See the
+   [KDE guide](https://gaze.gundulabs.com/v0.7.0/guide/kde.html).
 2. Run `ujust enable-gaze-polkit`. A fresh test must succeed first.
    This adds a local Polkit PAM override for the invoking account only.
 3. Run `ujust setup-bitwarden-polkit` to check the host policy. In
@@ -40,15 +51,16 @@ This applies to all Polkit challenges for the selected identity. Applications
 can have existing rules that allow or temporarily cache authorization.
 Bitwarden's action uses `auth_self` without caching. Its vault unlock does
 not replace individual SSH signing approvals. Sudo and sudo askpass keep
-their existing authentication unless separately enabled below. SSH, login, screen lock and KWallet are unchanged.
+their existing authentication unless separately enabled below. SSH, login and KWallet are unchanged by default. Lock-screen authentication is a separate opt-in.
 An open remote session may cause Gaze to fall back to a password.
 
-Do not select Gaze's global authselect profile or install its desktop
-integration helpers. Each build selects the latest base Gaze RPM from the official
-Gundu Labs Fedora repository. DNF verifies the signed metadata and RPM.
-The repository is disabled by default and limited to `gaze`. Dependencies
-come from the normal image repositories before the Gaze-only transaction
-skips the greeter policy scriptlet. Check the installed version with `rpm -q gaze`.
+Do not select Gaze's global authselect profile. Each build selects matching
+Gaze, GUI and KDE RPMs from the official Gundu Labs Fedora repository. DNF
+verifies the signed metadata and RPMs. The repository is disabled by default
+and limited to those three packages. Dependencies come from the normal image
+repositories. Gaze scriptlets are skipped during the image build so no PAM
+services are modified or greeter policies installed automatically.
+Check versions with `rpm -q gaze gaze-gui gaze-kde`.
 No SELinux exceptions are added. A failed guard skips the face path. Setup
 refuses unknown PAM layouts, mandatory factors and lockout modules. Review
 those manually rather than removing existing protections. A local PAM file
@@ -121,6 +133,11 @@ command such as `id -u` and your existing graphical askpass helper:
 
 ## Validation and recovery
 
+- Check `gaze-kde-pam status` and `gaze doctor`. Lock your desktop and verify
+  both a face match and password fallback with the camera unavailable.
+  The official KDE settings also expose optional login-greeter integration;
+  leave that off unless you specifically want it.
+
 - Check `getenforce` reports Enforcing. In a fresh desktop session, try
   `pkexec /usr/bin/id -u`. Wait without confirming, then cancel. No root
   output should appear. Repeat and confirm deliberately. Expect 0 only
@@ -129,8 +146,8 @@ command such as `id -u` and your existing graphical askpass helper:
   `journalctl -u gazed` and SELinux denials if the face path is unavailable.
   With sudo integration disabled, verify a fresh sudo prompt uses the original
   factors and compare SSH and shared PAM files with the prior deployment.
-- Run `ujust disable-gaze-sudo` (if enabled) and `ujust disable-gaze-polkit`
-  before rolling back or removing Gaze.
+- Run `ujust disable-gaze-lockscreen`, `ujust disable-gaze-sudo` (if enabled)
+  and `ujust disable-gaze-polkit` before rolling back or removing Gaze.
   This restores the original local service or removes the generated vendor
   copy. It refuses to discard manual edits. In that case review
   the affected `/etc/pam.d/polkit-1` or `/etc/pam.d/sudo` and remove only
