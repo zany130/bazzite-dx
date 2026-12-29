@@ -1,0 +1,200 @@
+"""Exercise the actual Gaze helper on temporary PAM and config fixtures."""
+
+import copy
+import importlib.machinery
+import importlib.util
+import tempfile
+import tomllib
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+USR = ROOT / "system_files/usr"
+loader = importlib.machinery.SourceFileLoader("gaze", str(USR / "libexec/bazzite-dx-gaze"))
+gaze = importlib.util.module_from_spec(importlib.util.spec_from_loader("gaze", loader))
+loader.exec_module(gaze)
+POLKIT = "#%PAM-1.0\nauth include system-auth\naccount include system-auth\n"
+SHARED = ("auth required pam_env.so\nauth sufficient pam_unix.so nullok\n"
+          "auth required pam_deny.so\n")
+CONFIG = """
+[auth]
+require_confirmation_elevation = true
+abort_if_ssh = true
+[security]
+level = "maximum"
+[cameras]
+rgb = "usb:17ef:4839"
+ir = "usb:17ef:4839"
+[storage]
+encrypt_templates = true
+[liveness]
+enabled = true
+ir_model = true
+"""
+
+
+class GazeTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        paths = patch.multiple(gaze, LOCAL=root / "local", VENDOR=root / "vendor",
+                               CONFIG=root / "config", ENFORCING=root / "enforce")
+        paths.start()
+        self.addCleanup(paths.stop)
+        gaze.LOCAL.mkdir()
+        gaze.VENDOR.mkdir()
+        self.local = gaze.LOCAL / "polkit-1"
+        self.vendor = gaze.VENDOR / "polkit-1"
+        self.vendor.write_text(POLKIT)
+        self.shared = gaze.LOCAL / "system-auth"
+        self.shared.write_text(SHARED)
+        gaze.CONFIG.write_text(CONFIG)
+        gaze.ENFORCING.write_text("1")
+        restore = patch.object(gaze.subprocess, "run")
+        self.run = restore.start()
+        self.addCleanup(restore.stop)
+
+    def test_vendor_round_trip_scoped_and_idempotent(self):
+        for name in ["sudo", "sshd", "password-auth", "kde"]:
+            (gaze.LOCAL / name).write_text("unchanged")
+        for _ in range(2):
+            gaze.change(True, "1000")
+        text = self.local.read_text()
+        self.assertTrue(text.endswith(POLKIT))
+        self.assertEqual(text.count("pam_gaze.so"), 1)
+        self.assertIn("default=2] pam_succeed_if.so quiet uid = 1000", text)
+        self.assertIn("default=1] pam_exec.so quiet /usr/libexec/bazzite-dx-gaze guard", text)
+        self.assertIn("auth sufficient pam_gaze.so\n", text)
+        self.assertEqual(self.shared.read_text(), SHARED)
+        for _ in range(2):
+            gaze.change(False)
+        self.assertFalse(self.local.exists())
+        self.assertEqual(self.vendor.read_text(), POLKIT)
+        for name in ["sudo", "sshd", "password-auth", "kde"]:
+            self.assertEqual((gaze.LOCAL / name).read_text(), "unchanged")
+
+    def test_custom_local_restored(self):
+        self.local.write_text(POLKIT + "# personal\n")
+        self.local.chmod(0o640)
+        gaze.change(True, "1000")
+        gaze.change(False)
+        self.assertEqual(self.local.read_text(), POLKIT + "# personal\n")
+        self.assertEqual(self.local.stat().st_mode & 0o777, 0o640)
+
+    def test_refuse_mfa_lockout_or_unknown_auth(self):
+        for extra in ["auth required pam_google_authenticator.so", "auth required pam_faillock.so",
+                      "auth include nested", "auth requisite pam_sss.so", "@include common-auth"]:
+            self.shared.write_text(SHARED + extra + "\n")
+            with self.assertRaises(ValueError):
+                gaze.change(True, "1000")
+        self.assertFalse(self.local.exists())
+
+    def test_unrecognized_local_service_and_missing_password(self):
+        self.local.write_text("auth sufficient pam_permit.so\n" + POLKIT)
+        with self.assertRaises(ValueError):
+            gaze.change(True, "1000")
+        with self.assertRaises(ValueError):
+            gaze.validate_pam(POLKIT, "auth required pam_deny.so\n")
+
+    def test_refuse_modified_or_other_user(self):
+        gaze.change(True, "1000")
+        with self.assertRaises(ValueError):
+            gaze.change(True, "1001")
+        self.local.write_text(self.local.read_text() + "# edit\n")
+        with self.assertRaises(ValueError):
+            gaze.change(False)
+
+    def test_symlink(self):
+        self.local.symlink_to(self.vendor)
+        with self.assertRaises(ValueError):
+            gaze.change(True, "1000")
+        self.assertEqual(self.vendor.read_text(), POLKIT)
+
+    def test_guard_rechecks_stack_and_vendor(self):
+        gaze.change(True, "1000")
+        with patch.object(gaze, "check_host"):
+            gaze.main("guard")
+            self.vendor.write_text(POLKIT + "# new\n")
+            with self.assertRaises(ValueError):
+                gaze.main("guard")
+            self.vendor.write_text(POLKIT)
+            self.shared.write_text(SHARED + "auth required pam_faillock.so\n")
+            with self.assertRaises(ValueError):
+                gaze.main("guard")
+        gaze.change(False)
+
+    def test_guard_requires_enforcing(self):
+        gaze.ENFORCING.write_text("0")
+        with self.assertRaisesRegex(ValueError, "enforcing"):
+            gaze.main("guard")
+
+    def test_require_confirmation_and_liveness(self):
+        data = tomllib.loads(CONFIG)
+        gaze.check_config(data)
+        for group, key, value in [
+            ("auth", "require_confirmation_elevation", False),
+            ("auth", "abort_if_ssh", False), ("auth", "ssh_trusted_hosts", ["localhost"]),
+            ("liveness", "enabled", False), ("liveness", "ir_model", False),
+            ("security", "level", "medium"), ("storage", "encrypt_templates", False),
+            ("cameras", "ir", ""), ("cameras", "fallback", [{}]),
+        ]:
+            bad = copy.deepcopy(data)
+            bad[group][key] = value
+            with self.assertRaises(ValueError):
+                gaze.check_config(bad)
+
+    def test_bitwarden_policy_has_no_cache(self):
+        xml = ET.parse(USR / "share/polkit-1/actions/com.bitwarden.Bitwarden.policy")
+        action, = xml.findall("action")
+        self.assertEqual(action.get("id"), "com.bitwarden.Bitwarden.unlock")
+        self.assertEqual({node.tag: node.text for node in action.find("defaults")},
+                         {"allow_any": "no", "allow_inactive": "no", "allow_active": "auth_self"})
+
+    def test_install_checks_before_transaction(self):
+        script = (ROOT / "build_files/install-gaze.sh").read_text()
+        self.assertLess(script.index("download_verified"), script.index("--checksig"))
+        self.assertLess(script.index("--checksig"), script.index("dnf5 install"))
+        self.assertIn("_pkgverify_level signature", script)
+        self.assertIn("tsflags=noscripts", script)
+        self.assertNotIn("authselect select", script)
+        self.assertNotIn("systemctl enable", script)
+
+    def test_real_linux_pam_branching_with_stub_match(self):
+        # Private PAM config, never touch the runner's real services. Use the
+        # actual jump controls, substituting only the guard and face verdict.
+        import ctypes as c
+        import pwd
+        import os
+        try:
+            pam = c.CDLL("libpam.so.0")
+            start = pam.pam_start_confdir
+        except (AttributeError, OSError):
+            self.skipTest("requires Linux-PAM with pam_start_confdir")
+        uid = os.getuid()
+        account = pwd.getpwuid(uid).pw_name.encode()
+        fallback = gaze.LOCAL / "password-requested"
+        for user, guard, face, expect_password in [
+            (uid, "true", "permit", False),
+            (uid + 1, "true", "permit", True),
+            (uid, "false", "permit", True),
+            (uid, "true", "deny", True),
+        ]:
+            fallback.unlink(missing_ok=True)
+            rules = gaze.block(user).replace("/usr/libexec/bazzite-dx-gaze guard", f"/bin/{guard}")
+            rules = rules.replace("pam_gaze.so", f"pam_{face}.so")
+            # Observe dispatch directly. Restricted sandbox audit failures
+            # can change the overall result even for pam_permit alone.
+            self.local.write_text(rules + f"auth required pam_exec.so quiet /bin/touch {fallback}\n"
+                                  "auth required pam_deny.so\n")
+            handle = c.c_void_p()
+            conv = (c.c_void_p * 2)()
+            self.assertEqual(start(b"polkit-1", account, c.byref(conv),
+                                   bytes(gaze.LOCAL), c.byref(handle)), 0)
+            status = pam.pam_authenticate(handle, 0)
+            pam.pam_end(handle, status)
+            self.assertEqual(fallback.exists(), expect_password, rules)
+            if expect_password:
+                self.assertNotEqual(status, 0)
