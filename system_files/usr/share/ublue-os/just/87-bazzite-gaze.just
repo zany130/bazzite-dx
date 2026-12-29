@@ -75,6 +75,8 @@ _gaze-pam action service:
     if grep -q '^# bazzite-dx-gaze ' "$src"; then
         read -r _ marker origin owner digest < "$src"
         [[ $marker == bazzite-dx-gaze && $owner == "$SUDO_UID" ]]
+        expected=$(printf 'auth [success=ignore default=1] pam_succeed_if.so quiet service = %s uid = %s\nauth sufficient pam_gaze.so' "$2" "$owner")
+        [[ $(sed -n '2,3p' "$src") == "$expected" ]] || { echo "Review edits in $src" >&2; exit 1; }
         tail -n +4 "$src" > "$tmp"
         [[ $(sha256sum < "$tmp") == "$digest  -" ]] || { echo "Review edits in $src" >&2; exit 1; }
         if [[ $origin == vendor ]]; then
