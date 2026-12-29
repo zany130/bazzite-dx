@@ -4,6 +4,7 @@ import copy
 import importlib.machinery
 import importlib.util
 import json
+import os
 import subprocess
 import tempfile
 import tomllib
@@ -18,6 +19,9 @@ loader = importlib.machinery.SourceFileLoader("gaze", str(USR / "libexec/bazzite
 gaze = importlib.util.module_from_spec(importlib.util.spec_from_loader("gaze", loader))
 loader.exec_module(gaze)
 POLKIT = "#%PAM-1.0\nauth include system-auth\naccount include system-auth\n"
+SUDO = ("#%PAM-1.0\nauth include system-auth\naccount include system-auth\n"
+        "password include system-auth\nsession optional pam_keyinit.so revoke\n"
+        "session required pam_limits.so\nsession include system-auth\n")
 SHARED = ("auth required pam_env.so\nauth sufficient pam_unix.so nullok\n"
           "auth required pam_deny.so\n")
 CONFIG = """
@@ -46,6 +50,9 @@ class GazeTest(unittest.TestCase):
                                CONFIG=root / "config", ENFORCING=root / "enforce")
         paths.start()
         self.addCleanup(paths.stop)
+        env = patch.dict(os.environ, {"PAM_SERVICE": "polkit-1"})
+        env.start()
+        self.addCleanup(env.stop)
         gaze.LOCAL.mkdir()
         gaze.VENDOR.mkdir()
         self.local = gaze.LOCAL / "polkit-1"
@@ -58,6 +65,14 @@ class GazeTest(unittest.TestCase):
         restore = patch.object(gaze, "subprocess")
         self.run = restore.start().run
         self.run.return_value.stdout = json.dumps({"type": "s", "data": [CONFIG]})
+        self.pam_internal = []
+
+        def daemon_reply(args, **kwargs):
+            if args[-1] == "PamInternal":
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(
+                    {"type": "as", "data": self.pam_internal}))
+            return self.run.return_value
+        self.run.side_effect = daemon_reply
         self.addCleanup(restore.stop)
 
     def test_vendor_round_trip_scoped_and_idempotent(self):
@@ -78,6 +93,82 @@ class GazeTest(unittest.TestCase):
         self.assertEqual(self.vendor.read_text(), POLKIT)
         for name in ["sudo", "sshd", "password-auth", "kde"]:
             self.assertEqual((gaze.LOCAL / name).read_text(), "unchanged")
+
+    def test_sudo_opt_in_is_independent_and_restores_vendor(self):
+        sudo = gaze.LOCAL / "sudo"
+        vendor = gaze.VENDOR / "sudo"
+        vendor.write_text(SUDO)
+        for name in ("sshd", "sudo-i", "password-auth"):
+            (gaze.LOCAL / name).write_text("unchanged")
+        gaze.change(True, "1000")
+        polkit = self.local.read_text()
+        for _ in range(2):
+            gaze.change(True, "1000", "sudo")
+        self.assertEqual(sudo.read_text(), gaze.managed(SUDO, "vendor", "1000"))
+        self.assertEqual(self.local.read_text(), polkit)
+        with patch.dict(os.environ, {"PAM_SERVICE": "sudo"}), patch.object(gaze, "check_host"):
+            gaze.main("guard")
+            self.pam_internal = ["/etc/pam.d/sudo"]
+            with self.assertRaisesRegex(ValueError, "internal confirmation"):
+                gaze.main("guard")
+            self.pam_internal = ["polkit-1"]
+            gaze.main("guard")
+            with patch.dict(os.environ, {"SUDO_PROMPT": "Password: "}):
+                with self.assertRaisesRegex(ValueError, "Custom sudo prompts"):
+                    gaze.main("guard")
+            vendor.write_text(SUDO + "# updated\n")
+            with self.assertRaisesRegex(ValueError, "Updated vendor"):
+                gaze.main("guard")
+            vendor.write_text(SUDO)
+            self.shared.write_text(SHARED + "auth required pam_faillock.so\n")
+            with self.assertRaises(ValueError):
+                gaze.main("guard")
+        for _ in range(2):
+            gaze.change(False, service="sudo")
+        self.assertFalse(sudo.exists())
+        self.assertEqual(vendor.read_text(), SUDO)
+        self.assertEqual(self.local.read_text(), polkit)
+        for name in ("sshd", "sudo-i", "password-auth"):
+            self.assertEqual((gaze.LOCAL / name).read_text(), "unchanged")
+
+    def test_sudo_local_round_trip_and_unsupported_service(self):
+        sudo = gaze.LOCAL / "sudo"
+        original = SUDO + "# local configuration\n"
+        sudo.write_text(original)
+        sudo.chmod(0o640)
+        gaze.change(True, "1000", "sudo")
+        self.assertTrue(sudo.read_text().endswith(original))
+        with self.assertRaises(ValueError):
+            gaze.change(True, "1001", "sudo")
+        gaze.change(False, service="sudo")
+        self.assertEqual(sudo.read_text(), original)
+        self.assertEqual(sudo.stat().st_mode & 0o777, 0o640)
+        sudo.write_text("auth required pam_faillock.so\n" + original)
+        with self.assertRaises(ValueError):
+            gaze.change(True, "1000", "sudo")
+        self.assertFalse(self.local.exists())
+        for service in ("sshd", "sudo-i", "../sudo", "system-auth"):
+            with self.assertRaises(ValueError):
+                gaze.change(True, "1000", service)
+            with patch.dict(os.environ, {"PAM_SERVICE": service}), self.assertRaises(ValueError):
+                gaze.main("guard")
+
+    def test_guard_uses_current_service_and_live_config(self):
+        (gaze.VENDOR / "sudo").write_text(SUDO)
+        gaze.change(True, "1000")
+        with patch.dict(os.environ, {"PAM_SERVICE": "sudo"}), patch.object(gaze, "check_host"):
+            # A managed Polkit file cannot authorize a sudo face path.
+            with self.assertRaises(OSError):
+                gaze.main("guard")
+            gaze.change(True, "1000", "sudo")
+            gaze.main("guard")
+            self.run.return_value.stdout = json.dumps({"type": "s", "data": [
+                CONFIG.replace("require_confirmation_elevation = true",
+                               "require_confirmation_elevation = false")]})
+            with self.assertRaises(ValueError):
+                gaze.main("guard")
+        with patch.dict(os.environ, clear=True), self.assertRaises(ValueError):
+            gaze.main("guard")
 
     def test_custom_local_restored(self):
         self.local.write_text(POLKIT + "# personal\n")
@@ -128,7 +219,8 @@ class GazeTest(unittest.TestCase):
         self.assertEqual(justfile.read_text().splitlines(), [
             "# existing imports", "", 'import "/usr/share/ublue-os/just/87-bazzite-gaze.just"'])
         recipes = (USR / "share/ublue-os/just/87-bazzite-gaze.just").read_text()
-        for name in ("setup-gaze", "enable-gaze-polkit", "disable-gaze-polkit", "setup-bitwarden-polkit"):
+        for name in ("setup-gaze", "enable-gaze-polkit", "disable-gaze-polkit", "setup-bitwarden-polkit",
+                     "enable-gaze-sudo", "disable-gaze-sudo"):
             self.assertIn(f"\n{name}:\n", recipes)
 
     def test_unrecognized_local_service_and_missing_password(self):
@@ -247,7 +339,6 @@ class GazeTest(unittest.TestCase):
         # actual jump controls, substituting only the guard and face verdict.
         import ctypes as c
         import pwd
-        import os
         try:
             pam = c.CDLL("libpam.so.0")
             start = pam.pam_start_confdir
@@ -256,25 +347,26 @@ class GazeTest(unittest.TestCase):
         uid = os.getuid()
         account = pwd.getpwuid(uid).pw_name.encode()
         fallback = gaze.LOCAL / "password-requested"
-        for user, guard, face, expect_password in [
-            (uid, "true", "permit", False),
-            (uid + 1, "true", "permit", True),
-            (uid, "false", "permit", True),
-            (uid, "true", "deny", True),
-        ]:
-            fallback.unlink(missing_ok=True)
-            rules = gaze.block(user).replace("/usr/libexec/bazzite-dx-gaze guard", f"/bin/{guard}")
-            rules = rules.replace("pam_gaze.so", f"pam_{face}.so")
-            # Observe dispatch directly. Restricted sandbox audit failures
-            # can change the overall result even for pam_permit alone.
-            self.local.write_text(rules + f"auth required pam_exec.so quiet /bin/touch {fallback}\n"
-                                  "auth required pam_deny.so\n")
-            handle = c.c_void_p()
-            conv = (c.c_void_p * 2)()
-            self.assertEqual(start(b"polkit-1", account, c.byref(conv),
-                                   bytes(gaze.LOCAL), c.byref(handle)), 0)
-            status = pam.pam_authenticate(handle, 0)
-            pam.pam_end(handle, status)
-            self.assertEqual(fallback.exists(), expect_password, rules)
-            if expect_password:
-                self.assertNotEqual(status, 0)
+        for service in ("polkit-1", "sudo"):
+            for user, guard, face, expect_password in [
+                (uid, "true", "permit", False),
+                (uid + 1, "true", "permit", True),
+                (uid, "false", "permit", True),
+                (uid, "true", "deny", True),
+            ]:
+                fallback.unlink(missing_ok=True)
+                rules = gaze.block(user).replace("/usr/libexec/bazzite-dx-gaze guard", f"/bin/{guard}")
+                rules = rules.replace("pam_gaze.so", f"pam_{face}.so")
+                # Observe dispatch directly. Restricted sandbox audit failures
+                # can change the overall result even for pam_permit alone.
+                (gaze.LOCAL / service).write_text(rules + f"auth required pam_exec.so quiet /bin/touch {fallback}\n"
+                                      "auth required pam_deny.so\n")
+                handle = c.c_void_p()
+                conv = (c.c_void_p * 2)()
+                self.assertEqual(start(service.encode(), account, c.byref(conv),
+                                       bytes(gaze.LOCAL), c.byref(handle)), 0)
+                status = pam.pam_authenticate(handle, 0)
+                pam.pam_end(handle, status)
+                self.assertEqual(fallback.exists(), expect_password, rules)
+                if expect_password:
+                    self.assertNotEqual(status, 0)

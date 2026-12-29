@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Manage only the local polkit-1 service. Never change shared PAM files."""
+"""Manage only the local polkit-1 and sudo services. Never change shared PAM files."""
 
 import hashlib
 import json
@@ -17,6 +17,7 @@ VENDOR = Path("/usr/lib/pam.d")
 CONFIG = Path("/etc/gaze/config.toml")
 ENFORCING = Path("/sys/fs/selinux/enforce")
 MARK = "# bazzite-dx-gaze "
+SERVICES = {"polkit-1", "sudo"}
 AUTH = re.compile(r"^-?auth\s+(\[[^]]+\]|\S+)\s+(\S+)(?:\s+.*)?$")
 # Only ordinary Fedora single-factor stacks are supported. In particular,
 # don't jump over mandatory MFA, pam_access, or pam_faillock.
@@ -53,7 +54,7 @@ def check_host():
     check_config(tomllib.loads(CONFIG.read_text()))
 
 
-def check_live_config():
+def check_live_config(service="polkit-1"):
     # Manual edits may be newer than the settings gazed actually uses.
     reply = subprocess.run(
         ["/usr/bin/busctl", "--system", "--json=short", "--timeout=3s", "call",
@@ -65,6 +66,20 @@ def check_live_config():
         raise ValueError("Unexpected Gaze configuration reply.")
     config, = result["data"]
     check_config(tomllib.loads(config))
+    if service == "sudo":
+        # The internal Gaze protocol accepts an empty reply. Sudo must use
+        # the ordinary sequential terminal/typed confirmation protocol.
+        reply = subprocess.run(
+            ["/usr/bin/busctl", "--system", "--json=short", "--timeout=3s", "get-property",
+             "com.gundulabs.Gaze", "/com/gundulabs/Gaze", "com.gundulabs.Gaze", "PamInternal"],
+            env={}, capture_output=True, text=True, check=True, timeout=4,
+        )
+        result = json.loads(reply.stdout)
+        if (result["type"] != "as" or not isinstance(result["data"], list)
+                or not all(isinstance(name, str) for name in result["data"])):
+            raise ValueError("Unexpected Gaze internal services reply.")
+        if any(Path(name.strip()).name == "sudo" for name in result["data"]):
+            raise ValueError("Sudo must not use Gaze's internal confirmation protocol.")
 
 
 def auth_lines(text):
@@ -85,7 +100,7 @@ def validate_pam(original, shared):
     if list(auth_lines(original)) not in (
         [("include", "system-auth")], [("substack", "system-auth")]
     ):
-        raise ValueError("Expected a single Fedora polkit system-auth include.")
+        raise ValueError("Expected a single Fedora system-auth include.")
     entries = list(auth_lines(shared))
     for index, (control, module) in enumerate(entries):
         if module == "pam_deny.so" and index != len(entries) - 1:
@@ -118,7 +133,7 @@ def unpack(text):
     source, uid, _ = match.groups()
     original = rest.removeprefix(block(uid))
     if text != managed(original, source, uid):
-        raise ValueError("Managed polkit file edited; review manually before changing.")
+        raise ValueError("Managed PAM file edited; review manually before changing.")
     return original, source, uid
 
 
@@ -127,9 +142,15 @@ def check_stack(original):
     validate_pam(original, (shared if shared.exists() else VENDOR / "system-auth").read_text())
 
 
-def change(enable, uid=None):
-    target = LOCAL / "polkit-1"
-    vendor = VENDOR / "polkit-1"
+def check_service(service):
+    if service not in SERVICES:
+        raise ValueError("Unsupported PAM service.")
+
+
+def change(enable, uid=None, service="polkit-1"):
+    check_service(service)
+    target = LOCAL / service
+    vendor = VENDOR / service
     if target.is_symlink():
         raise ValueError("Refusing to replace a PAM symlink.")
     local = target.exists()
@@ -143,7 +164,7 @@ def change(enable, uid=None):
             raise ValueError("Disable the existing user's integration first.")
         if not enable and source == "vendor":
             if not vendor.is_file():
-                raise ValueError("Vendor service missing; restore Fedora polkit first.")
+                raise ValueError("Vendor service missing; restore the Fedora service first.")
             target.unlink()
             return
     elif not enable:
@@ -168,22 +189,30 @@ def change(enable, uid=None):
     subprocess.run(["/usr/sbin/restorecon", str(target)], check=True)
 
 
-def main(action):
+def main(action, service="polkit-1"):
+    check_service(service)
     if action == "check-config":
         check_config(tomllib.loads(CONFIG.read_text()))
         return
     if action == "guard":
+        # pam_exec supplies PAM_SERVICE. Existing Polkit overrides use the
+        # same argument-less guard, so they keep working after an update.
+        service = os.environ.get("PAM_SERVICE")
+        check_service(service)
+        if service == "sudo" and "SUDO_PROMPT" in os.environ:
+            # A sudo prompt override may hide the post-match confirmation.
+            raise ValueError("Custom sudo prompts require password authentication.")
         check_host()
-        check_live_config()
-        original, source, _ = unpack((LOCAL / "polkit-1").read_text())
-        if source == "vendor" and (VENDOR / "polkit-1").read_text() != original:
-            raise ValueError("Updated vendor polkit stack; disable and re-enable Gaze.")
+        check_live_config(service)
+        original, source, _ = unpack((LOCAL / service).read_text())
+        if source == "vendor" and (VENDOR / service).read_text() != original:
+            raise ValueError("Updated vendor PAM stack; disable and re-enable Gaze.")
         check_stack(original)
         return
     if os.geteuid() != 0:
         raise ValueError("Use the ujust recipes.")
     if action == "disable":
-        change(False)
+        change(False, service=service)
         return
     if action not in ("start", "enable"):
         raise ValueError("Unknown action")
@@ -194,12 +223,14 @@ def main(action):
     if action == "start":
         subprocess.run(["/usr/bin/systemctl", "enable", "--now", "gazed.service"], check=True)
         return
-    check_live_config()
-    change(True, uid)
+    check_live_config(service)
+    change(True, uid, service)
 
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1] if len(sys.argv) == 2 else "")
+        if len(sys.argv) not in (2, 3):
+            raise ValueError("Expected an action and optional PAM service.")
+        main(*sys.argv[1:])
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit(f"Gaze: {error}")
