@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Ordinary additional repositories: Terra, RPM Fusion, Docker CE, 45Drives,
-# and Punktfunk. COPRs stay out of this stage and are registered on demand.
+# Punktfunk and Gundu Labs. COPRs are registered on demand.
 # Sourced by build.sh. Every repo here is disabled before the closing
 # makecache, so later stages opt in per transaction.
 #
@@ -52,6 +52,19 @@ enabled=0
 gpgcheck=1
 gpgkey=https://download.docker.com/linux/fedora/gpg
 
+EOF
+
+# Only Stage 04 opts into the official Gaze repository.
+cat > /etc/yum.repos.d/gundulabs.repo <<'EOF'
+[gundulabs]
+name=Gundu Labs
+baseurl=https://packages.gundulabs.com/rpm/fedora/$releasever/$basearch
+enabled=0
+includepkgs=gaze
+pkg_gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://packages.gundulabs.com/keys/gundulabs-repo.asc
+skip_if_unavailable=0
 EOF
 
 # The upstream repo file enables 45drives_stable. Disable that id before any

@@ -258,6 +258,8 @@ waypipe ssh user@host application
 
 ## Authentication and permissions
 
+[Optional Gaze face authentication](GAZE.md) supports confirmed Polkit prompts and Bitwarden Desktop system unlock. Enrollment and activation are separate. It leaves sudo, SSH, desktop login and KWallet alone.
+
 This image includes personal policy changes worth reviewing before adopting it:
 
 - [SSH configuration](system_files/etc/ssh/sshd_config.d/99-bazzite.conf) disables the SSH password authentication method and allows public-key or PAM keyboard-interactive authentication. The accompanying [PAM configuration](system_files/etc/pam.d/sshd) includes Google Authenticator and the system password-auth stack; this is not a mandatory key-plus-OTP policy.

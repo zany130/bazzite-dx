@@ -39,7 +39,8 @@ install() {
     args[-1]="$TEST_ROOT$dest"
     command install "${args[@]}"
 }
-source "$REPO/build_files/stages/04-third-party-packages.sh"
+# Run only the Kando section, without touching Gaze or the host's PAM files.
+source <(sed -n '/^# Install only the independent manager/,$p' "$REPO/build_files/stages/04-third-party-packages.sh")
 '''
             env = dict(os.environ, REPO=str(ROOT), FIXTURE=str(archive), TEST_ROOT=str(root / 'good'),
                        TMPDIR=str(root), KANDO_MANAGER_VERSION='v0.2.0', KANDO_MANAGER_SHA256=digest)
