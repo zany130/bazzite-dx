@@ -3,6 +3,7 @@
 import copy
 import importlib.machinery
 import importlib.util
+import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -53,8 +54,8 @@ class GazeTest(unittest.TestCase):
         self.shared.write_text(SHARED)
         gaze.CONFIG.write_text(CONFIG)
         gaze.ENFORCING.write_text("1")
-        restore = patch.object(gaze.subprocess, "run")
-        self.run = restore.start()
+        restore = patch.object(gaze, "subprocess")
+        restore.start()
         self.addCleanup(restore.stop)
 
     def test_vendor_round_trip_scoped_and_idempotent(self):
@@ -91,6 +92,42 @@ class GazeTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gaze.change(True, "1000")
         self.assertFalse(self.local.exists())
+
+    def test_extended_pam_controls_at_enable_and_runtime(self):
+        routing = ("auth [default=1 ignore=ignore success=ok] pam_usertype.so isregular\n"
+                   "auth [default=1 ignore=ignore success=ok] pam_localuser.so\n")
+        self.shared.write_text(routing + SHARED)
+        gaze.change(True, "1000")
+        with patch.object(gaze, "check_host"):
+            gaze.main("guard")
+            for rule in (
+                "[success=ok new_authtok_reqd=ok ignore=ignore default=bad] pam_sss.so",
+                "[success=ok default=die] pam_unix.so",
+                "[default=1 ignore=ignore success=ok] pam_sss.so",
+                "[success=ok default=bad] pam_localuser.so",
+                "REQUIRED pam_sss.so",
+            ):
+                self.shared.write_text("auth " + rule + "\n" + SHARED)
+                with self.assertRaises(ValueError):
+                    gaze.main("guard")
+                with self.assertRaises(ValueError):
+                    gaze.change(True, "1000")
+        gaze.change(False)
+
+    def test_recipes_imported_once(self):
+        stage = (ROOT / "build_files/stages/08-services.sh").read_text()
+        start = stage.index("gaze_just_import=")
+        registration = stage[start:stage.index("\nfi", start) + 3]
+        justfile = gaze.LOCAL / "justfile"
+        justfile.write_text("# existing imports\n")
+        for _ in range(2):
+            subprocess.run(["bash", "-eu", "-c", registration.replace(
+                "/usr/share/ublue-os/justfile", str(justfile))], check=True)
+        self.assertEqual(justfile.read_text().splitlines(), [
+            "# existing imports", "", 'import "/usr/share/ublue-os/just/87-bazzite-gaze.just"'])
+        recipes = (USR / "share/ublue-os/just/87-bazzite-gaze.just").read_text()
+        for name in ("setup-gaze", "enable-gaze-polkit", "disable-gaze-polkit", "setup-bitwarden-polkit"):
+            self.assertIn(f"\n{name}:\n", recipes)
 
     def test_unrecognized_local_service_and_missing_password(self):
         self.local.write_text("auth sufficient pam_permit.so\n" + POLKIT)

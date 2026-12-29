@@ -19,10 +19,14 @@ MARK = "# bazzite-dx-gaze "
 AUTH = re.compile(r"^-?auth\s+(\[[^]]+\]|\S+)\s+(\S+)(?:\s+.*)?$")
 # Only ordinary Fedora single-factor stacks are supported. In particular,
 # don't jump over mandatory MFA, pam_access, or pam_faillock.
+# Fedora authselect uses these two specific jumps to route local accounts.
+# Other extended controls can encode required/requisite behavior.
+FEDORA_ROUTE = "[default=1 ignore=ignore success=ok]"
 ALLOWED = {
-    "pam_env.so", "pam_faildelay.so", "pam_usertype.so", "pam_localuser.so",
-    "pam_unix.so", "pam_sss.so", "pam_deny.so", "pam_fprintd.so",
-    "pam_systemd_home.so", "pam_gnome_keyring.so", "pam_kwallet5.so",
+    "required": {"pam_env.so", "pam_faildelay.so", "pam_deny.so"},
+    "sufficient": {"pam_unix.so", "pam_sss.so", "pam_fprintd.so", "pam_systemd_home.so"},
+    "optional": {"pam_gnome_keyring.so", "pam_kwallet5.so", "pam_oo7.so"},
+    FEDORA_ROUTE: {"pam_usertype.so", "pam_localuser.so"},
 }
 
 
@@ -69,10 +73,7 @@ def validate_pam(original, shared):
         raise ValueError("Expected a single Fedora polkit system-auth include.")
     entries = list(auth_lines(shared))
     for control, module in entries:
-        if module not in ALLOWED or (
-            control in ("required", "requisite")
-            and module not in ("pam_env.so", "pam_faildelay.so", "pam_deny.so")
-        ):
+        if module not in ALLOWED.get(control, ()):
             raise ValueError(f"Refusing to bypass PAM rule for {module}.")
     if ("sufficient", "pam_unix.so") not in entries:
         raise ValueError("Expected Fedora password fallback.")
