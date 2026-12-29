@@ -1,6 +1,6 @@
 # Confirmed face authentication for Polkit and Bitwarden
 
-The image includes [Gaze 0.7.0](https://github.com/GunduLabs/gaze/releases/tag/v0.7.0)
+The image includes [Gaze](https://gaze.gundulabs.com/main/guide/installation.html)
 and the [Bitwarden Linux unlock policy](https://github.com/bitwarden/clients/blob/e941fc449b48b452bdf1164ca508bd5d95c7f53d/apps/desktop/resources/com.bitwarden.desktop.policy).
 No face or password is stored in the image. The feature is off until enabled.
 
@@ -31,7 +31,7 @@ For a fresh Polkit challenge Gaze scans first. **Review the action and wait
 for the face verification message before clicking OK with the field empty.**
 Cancel anything unexpected. Recognition alone should not grant access.
 A failed scan goes to the existing password stack. This is the upstream
-[confirmation flow](https://gaze.gundulabs.com/v0.7.0/guide/configuration.html),
+[confirmation flow](https://gaze.gundulabs.com/main/guide/configuration.html),
 not a dedicated button that starts the camera. A compromised desktop or
 authentication agent can undermine this confirmation. Keep password-only
 authentication if you need stronger assurance.
@@ -44,8 +44,11 @@ SSH, login, screen lock and KWallet keep their existing authentication.
 An open remote session may cause Gaze to fall back to a password.
 
 Do not select Gaze's global authselect profile or install its desktop
-integration helpers. The image verifies the release digest and RPM signature
-using a temporary keyring and skips the base RPM's greeter policy scriptlet.
+integration helpers. Each build selects the latest base Gaze RPM from the official
+Gundu Labs Fedora repository. DNF verifies the signed metadata and RPM.
+The repository is disabled by default and limited to `gaze`. Dependencies
+come from the normal image repositories before the Gaze-only transaction
+skips the greeter policy scriptlet. Check the installed version with `rpm -q gaze`.
 No SELinux exceptions are added. A failed guard skips the face path. Setup
 refuses unknown PAM layouts, mandatory factors and lockout modules. Review
 those manually rather than removing existing protections. A local PAM file

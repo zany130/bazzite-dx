@@ -153,12 +153,27 @@ class GazeTest(unittest.TestCase):
         self.assertEqual({node.tag: node.text for node in action.find("defaults")},
                          {"allow_any": "no", "allow_inactive": "no", "allow_active": "auth_self"})
 
+    def test_official_repo_disabled_and_scoped(self):
+        import configparser
+        config = configparser.ConfigParser()
+        config.read(ROOT / "system_files/etc/yum.repos.d/gundulabs.repo")
+        repo = config["gundulabs"]
+        self.assertEqual(repo["baseurl"], "https://packages.gundulabs.com/rpm/fedora/$releasever/$basearch")
+        self.assertEqual(repo["gpgkey"], "https://packages.gundulabs.com/keys/gundulabs-repo.asc")
+        self.assertEqual(repo["includepkgs"], "gaze")
+        self.assertFalse(repo.getboolean("enabled"))
+        self.assertFalse(repo.getboolean("skip_if_unavailable"))
+        self.assertTrue(repo.getboolean("pkg_gpgcheck"))
+        self.assertTrue(repo.getboolean("repo_gpgcheck"))
+
     def test_install_checks_before_transaction(self):
         script = (ROOT / "build_files/install-gaze.sh").read_text()
-        self.assertLess(script.index("download_verified"), script.index("--checksig"))
-        self.assertLess(script.index("--checksig"), script.index("dnf5 install"))
-        self.assertIn("_pkgverify_level signature", script)
-        self.assertIn("tsflags=noscripts", script)
+        self.assertIn("--repo=gundulabs", script)
+        self.assertIn("--latest-limit=1", script)
+        self.assertLess(script.index("dnf5 install"), script.index("dnf_install_with_retry gundulabs"))
+        self.assertIn("--from-repo=gundulabs", script)
+        self.assertIn('tsflags=noscripts "$package"', script)
+        self.assertNotIn("nogpgcheck", script)
         self.assertNotIn("authselect select", script)
         self.assertNotIn("systemctl enable", script)
 

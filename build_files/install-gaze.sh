@@ -4,24 +4,17 @@
 set -euo pipefail
 # Common helpers are mounted under /ctx at build time.
 # shellcheck disable=SC1091
-source "$(dirname "$0")/lib/common.sh"
-[[ "$(rpm -E '%{fedora}.%{_arch}')" == 45.x86_64 ]] || {
-    echo "Review the pinned Gaze release for this Fedora version/architecture." >&2
+source "$(dirname "$0")/lib/repositories.sh"
+
+# Resolve once per image build. Use the same version for the dependency
+# query and the final install even if the upstream repository changes.
+query=(dnf5 -y --repo=gundulabs)
+package="$("${query[@]}" --refresh repoquery --available --latest-limit=1 \
+    --queryformat '%{name}-%{version}-%{release}.%{arch}\n' gaze)"
+if [[ ! "$package" =~ ^gaze-[[:alnum:].+_~^-]+$ ]]; then
+    echo "Expected exactly one Gaze build from Gundu Labs, got: $package" >&2
     exit 1
-}
-work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
-package=gaze-0.7.0-1.fc45.x86_64.rpm
-download_verified "https://github.com/GunduLabs/gaze/releases/download/v0.7.0/$package" \
-    "$work/$package" 66dba4a3cb03e11cd6f591ab66387f81f518ceb9caeca7ac2be9d2cfbffaec7c
-curl --fail --location --retry 3 --proto '=https' \
-    https://packages.gundulabs.com/keys/gundulabs-repo.asc -o "$work/key.asc"
-# Verify against the publisher in a disposable keyring, never authorize it
-# globally. Require a signature as well as the pinned release digest.
-mkdir -m 0700 "$work/keys"
-keys=(rpmkeys --dbpath "$work/keys" --define '_keyring rpmdb')
-"${keys[@]}" --import "$work/key.asc"
-"${keys[@]}" --define '_pkgverify_level signature' --checksig "$work/$package"
+fi
 
 pam_snapshot() {
     find /etc/pam.d /usr/lib/pam.d -type f -print0 | sort -z | xargs -0 -r sha256sum
@@ -29,10 +22,12 @@ pam_snapshot() {
 before="$(pam_snapshot)"
 # Resolve dependencies normally before suppressing Gaze's greeter-policy
 # postinstall script. No other RPM should need noscripts.
-rpm -qp --requires "$work/$package" | grep -v '^rpmlib(' > "$work/deps"
-mapfile -t deps < "$work/deps"
-dnf5 install -y --setopt=install_weak_deps=False "${deps[@]}"
-dnf5 install -y --setopt=install_weak_deps=False --setopt=tsflags=noscripts "$work/$package"
+requires="$("${query[@]}" repoquery --available --requires "$package")"
+mapfile -t deps < <(grep -Ev '^(rpmlib\(|$)' <<< "$requires")
+(( ${#deps[@]} )) || { echo 'No Gaze dependencies found' >&2; exit 1; }
+dnf5 install -y --setopt=install_weak_deps=False -- "${deps[@]}"
+dnf_install_with_retry gundulabs --from-repo=gundulabs \
+    --setopt=install_weak_deps=False --setopt=tsflags=noscripts "$package"
 [[ "$(pam_snapshot)" == "$before" ]] || { echo 'PAM changed installing Gaze' >&2; exit 1; }
 rpm -q gaze
 test -x /usr/bin/gaze
