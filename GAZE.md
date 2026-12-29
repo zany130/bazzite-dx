@@ -53,7 +53,9 @@ No SELinux exceptions are added. A failed guard skips the face path. Setup
 refuses unknown PAM layouts, mandatory factors and lockout modules. Review
 those manually rather than removing existing protections. A local PAM file
 shadows the vendor file. Recheck after Polkit updates and disable/re-enable
-to refresh a copied vendor stack. Restart gazed after configuration changes.
+to refresh a copied vendor stack. Restart gazed after configuration changes. Enablement and every face attempt
+check both the file and the running daemon. If the daemon cannot confirm safe
+settings, the face option stays unavailable.
 
 ## Validation and recovery
 

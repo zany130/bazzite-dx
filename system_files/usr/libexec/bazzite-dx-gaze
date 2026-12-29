@@ -2,6 +2,7 @@
 """Manage only the local polkit-1 service. Never change shared PAM files."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -52,6 +53,20 @@ def check_host():
     check_config(tomllib.loads(CONFIG.read_text()))
 
 
+def check_live_config():
+    # Manual edits may be newer than the settings gazed actually uses.
+    reply = subprocess.run(
+        ["/usr/bin/busctl", "--system", "--json=short", "--timeout=3s", "call",
+         "com.gundulabs.Gaze", "/com/gundulabs/Gaze", "com.gundulabs.Gaze", "ConfigToml"],
+        env={}, capture_output=True, text=True, check=True, timeout=4,
+    )
+    result = json.loads(reply.stdout)
+    if result["type"] != "s":
+        raise ValueError("Unexpected Gaze configuration reply.")
+    config, = result["data"]
+    check_config(tomllib.loads(config))
+
+
 def auth_lines(text):
     for raw in text.splitlines():
         line = raw.strip()
@@ -72,7 +87,9 @@ def validate_pam(original, shared):
     ):
         raise ValueError("Expected a single Fedora polkit system-auth include.")
     entries = list(auth_lines(shared))
-    for control, module in entries:
+    for index, (control, module) in enumerate(entries):
+        if module == "pam_deny.so" and index != len(entries) - 1:
+            raise ValueError("Refusing to bypass a non-terminal PAM denial.")
         if module not in ALLOWED.get(control, ()):
             raise ValueError(f"Refusing to bypass PAM rule for {module}.")
     if ("sufficient", "pam_unix.so") not in entries:
@@ -157,6 +174,7 @@ def main(action):
         return
     if action == "guard":
         check_host()
+        check_live_config()
         original, source, _ = unpack((LOCAL / "polkit-1").read_text())
         if source == "vendor" and (VENDOR / "polkit-1").read_text() != original:
             raise ValueError("Updated vendor polkit stack; disable and re-enable Gaze.")
@@ -176,12 +194,12 @@ def main(action):
     if action == "start":
         subprocess.run(["/usr/bin/systemctl", "enable", "--now", "gazed.service"], check=True)
         return
-    subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", "gazed.service"], check=True)
+    check_live_config()
     change(True, uid)
 
 
 if __name__ == "__main__":
     try:
         main(sys.argv[1] if len(sys.argv) == 2 else "")
-    except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit(f"Gaze: {error}")

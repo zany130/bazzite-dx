@@ -3,6 +3,7 @@
 import copy
 import importlib.machinery
 import importlib.util
+import json
 import subprocess
 import tempfile
 import tomllib
@@ -55,7 +56,8 @@ class GazeTest(unittest.TestCase):
         gaze.CONFIG.write_text(CONFIG)
         gaze.ENFORCING.write_text("1")
         restore = patch.object(gaze, "subprocess")
-        restore.start()
+        self.run = restore.start().run
+        self.run.return_value.stdout = json.dumps({"type": "s", "data": [CONFIG]})
         self.addCleanup(restore.stop)
 
     def test_vendor_round_trip_scoped_and_idempotent(self):
@@ -162,6 +164,31 @@ class GazeTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gaze.main("guard")
         gaze.change(False)
+
+    def test_early_deny_blocks_enable_and_runtime(self):
+        gaze.change(True, "1000")
+        self.shared.write_text("auth required pam_deny.so\n" + SHARED)
+        with patch.object(gaze, "check_host"), self.assertRaisesRegex(ValueError, "non-terminal"):
+            gaze.main("guard")
+        gaze.change(False)
+        with self.assertRaisesRegex(ValueError, "non-terminal"):
+            gaze.change(True, "1000")
+        self.assertFalse(self.local.exists())
+
+    def test_runtime_requires_safe_daemon_reply_even_with_safe_file(self):
+        gaze.change(True, "1000")
+        unsafe = CONFIG.replace("require_confirmation_elevation = true",
+                                "require_confirmation_elevation = false")
+        with patch.object(gaze, "check_host"):
+            for reply in [json.dumps({"type": "s", "data": [unsafe]}), "invalid"]:
+                self.run.return_value.stdout = reply
+                with self.assertRaises(ValueError):
+                    gaze.main("guard")
+            self.run.side_effect = OSError("D-Bus unavailable")
+            with self.assertRaises(OSError):
+                gaze.main("guard")
+        self.assertEqual(self.run.call_args.args[0][-1], "ConfigToml")
+        self.assertEqual(self.run.call_args.kwargs["env"], {})
 
     def test_guard_requires_enforcing(self):
         gaze.ENFORCING.write_text("0")
