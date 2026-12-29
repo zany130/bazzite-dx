@@ -193,7 +193,8 @@ class GazeTest(unittest.TestCase):
     def test_official_repo_disabled_and_scoped(self):
         import configparser
         config = configparser.ConfigParser()
-        config.read(ROOT / "system_files/etc/yum.repos.d/gundulabs.repo")
+        stage = (ROOT / "build_files/stages/01-repositories.sh").read_text()
+        config.read_string(stage.split("gundulabs.repo <<'EOF'\n", 1)[1].split("\nEOF", 1)[0])
         repo = config["gundulabs"]
         self.assertEqual(repo["baseurl"], "https://packages.gundulabs.com/rpm/fedora/$releasever/$basearch")
         self.assertEqual(repo["gpgkey"], "https://packages.gundulabs.com/keys/gundulabs-repo.asc")
@@ -204,7 +205,7 @@ class GazeTest(unittest.TestCase):
         self.assertTrue(repo.getboolean("repo_gpgcheck"))
 
     def test_install_checks_before_transaction(self):
-        script = (ROOT / "build_files/install-gaze.sh").read_text()
+        script = (ROOT / "build_files/stages/04-third-party-packages.sh").read_text()
         self.assertIn("--repo=gundulabs", script)
         self.assertIn("--latest-limit=1", script)
         self.assertLess(script.index("dnf5 install"), script.index("dnf_install_with_retry gundulabs"))

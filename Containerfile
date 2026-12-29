@@ -37,7 +37,6 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
     /ctx/build.sh && \
-    bash /ctx/install-gaze.sh && \
     \
     # Enforce correct permissions on sensitive files
     chmod 0440 /etc/sudoers.d/1-AllowScripts && \
