@@ -21,3 +21,17 @@ disable-gaze-polkit:
 setup-bitwarden-polkit:
     pkaction --action-id com.bitwarden.Bitwarden.unlock --verbose
     @echo 'Bitwarden Desktop → Settings → Security → Unlock with system authentication. Keep SSH key approval enabled.'
+
+# Enable confirmed Gaze authentication for sudo (including askpass)
+[group('system')]
+enable-gaze-sudo:
+    @echo 'Only enable with trusted local processes and askpass helpers. Sudo caching remains unchanged; see GAZE.md.'
+    gaze test
+    sudo /usr/libexec/bazzite-dx-gaze enable sudo
+    sudo -k
+
+# Restore the original sudo PAM stack and invalidate the current sudo timestamp
+[group('system')]
+disable-gaze-sudo:
+    sudo /usr/libexec/bazzite-dx-gaze disable sudo
+    sudo -k

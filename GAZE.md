@@ -1,4 +1,4 @@
-# Confirmed face authentication for Polkit and Bitwarden
+# Confirmed face authentication for Polkit, Bitwarden and sudo
 
 The image includes [Gaze](https://gaze.gundulabs.com/main/guide/installation.html)
 and the [Bitwarden Linux unlock policy](https://github.com/bitwarden/clients/blob/e941fc449b48b452bdf1164ca508bd5d95c7f53d/apps/desktop/resources/com.bitwarden.desktop.policy).
@@ -39,8 +39,8 @@ authentication if you need stronger assurance.
 This applies to all Polkit challenges for the selected identity. Applications
 can have existing rules that allow or temporarily cache authorization.
 Bitwarden's action uses `auth_self` without caching. Its vault unlock does
-not replace individual SSH signing approvals. Ordinary sudo, sudo askpass,
-SSH, login, screen lock and KWallet keep their existing authentication.
+not replace individual SSH signing approvals. Sudo and sudo askpass keep
+their existing authentication unless separately enabled below. SSH, login, screen lock and KWallet are unchanged.
 An open remote session may cause Gaze to fall back to a password.
 
 Do not select Gaze's global authselect profile or install its desktop
@@ -52,10 +52,72 @@ skips the greeter policy scriptlet. Check the installed version with `rpm -q gaz
 No SELinux exceptions are added. A failed guard skips the face path. Setup
 refuses unknown PAM layouts, mandatory factors and lockout modules. Review
 those manually rather than removing existing protections. A local PAM file
-shadows the vendor file. Recheck after Polkit updates and disable/re-enable
+shadows the vendor file. Recheck after Polkit or sudo updates and disable/re-enable
 to refresh a copied vendor stack. Restart gazed after configuration changes. Enablement and every face attempt
 check both the file and the running daemon. If the daemon cannot confirm safe
 settings, the face option stays unavailable.
+
+## Optional sudo and askpass
+
+**Only enable this if you trust the local processes and askpass helper.** Gaze
+requires a response after a face match, but a program controlling a terminal
+or askpass can supply that response itself. This is not a trusted human-presence
+check against an untrusted AI agent or other process running as your user.
+Keep sudo password-only if that is your security requirement.
+
+After enrollment, run `ujust enable-gaze-sudo`. This independently enables
+Gaze in the `sudo` PAM service for your account and clears the current sudo
+timestamp. No sudoers rules, SSH settings, shared PAM profiles, or SELinux
+policies are changed. The normal sudo account and session checks still run.
+A failed or declined face attempt falls through to the Fedora password stack.
+Custom PAM stacks with mandatory factors or lockout modules are refused.
+
+With [Gaze 0.7.0's sequential PAM flow](https://github.com/GunduLabs/gaze/blob/v0.7.0/crates/pam-gaze/src/auth.rs)
+and [its confirmation implementation](https://github.com/GunduLabs/gaze/blob/v0.7.0/crates/pam-gaze/src/core/mod.rs):
+
+- With a controlling terminal, wait for the match message, then press Enter
+  to confirm or Esc to decline. This also applies to `sudo -A` if a terminal
+  is attached: Gaze prefers the terminal over the graphical helper.
+- With no controlling terminal, Gaze requests a visible PAM response of
+  `yes`. [Sudo forwards this prompt to askpass](https://github.com/sudo-project/sudo/blob/main/src/conversation.c)
+  with explicit `-A`. Type `yes` only after reading the face verification
+  prompt. Cancellation or an incompatible helper must not be treated as
+  confirmation. A helper that cancels the entire PAM conversation may require
+  a fresh invocation for password fallback. Never use an askpass helper
+  that automatically answers or caches confirmation responses. An actual
+  graphical test on Bazzite is still required. When sudo exports a custom
+  prompt override to PAM, the face path is skipped. A custom
+  `pam_askpass_service` may use a different PAM stack; `sudo-i` is not managed.
+  The guard also refuses sudo when the live daemon reports it as an internal
+  Gaze client (which uses a different confirmation protocol).
+- [Sudo's normal timestamp caching](https://man7.org/linux/man-pages/man5/sudoers.5.html)
+  is unchanged. A valid timestamp, NOPASSWD rule, or other existing exemption
+  can authorize a command without calling PAM. This means neither a scan nor
+  a confirmation happens for those requests. Do not enable sudo's optional
+  `noninteractive_auth` setting with Gaze (which can read the terminal
+  directly). This integration does not change that setting or the timeout.
+
+### Test sudo separately
+
+Keep an authenticated root terminal available for recovery. Use an innocuous
+command such as `id -u` and your existing graphical askpass helper:
+
+1. Run `sudo -k`, then `sudo /usr/bin/id -u`. Decline the face prompt and
+   verify password fallback. Repeat with a confirmed match; expect `0`.
+2. Run `sudo -k` and then `setsid --wait sudo -k -A /usr/bin/id -u`
+   from your KDE session with `SUDO_ASKPASS` already configured. The helper
+   must display the actual face confirmation prompt. Cancel or enter a value
+   other than `yes` and verify no root output without a password. Repeat
+   with `yes`, then test a failed match with password fallback.
+3. Immediately repeat ordinary sudo in the same terminal after a successful
+   authentication, and check whether existing caching applies. Invalidate
+   the timestamp using `sudo -k` before each fresh test. With default
+   noninteractive-auth settings, fresh `sudo -k -n /usr/bin/id -u` fails
+   without prompting unless already exempt from authentication.
+4. Run `ujust disable-gaze-sudo` to restore the original sudo service without
+   affecting Polkit. Verify a fresh sudo prompt requires the original
+   authentication. The recipe clears the current timestamp; `sudo -K`
+   removes all of your cached sudo credentials.
 
 ## Validation and recovery
 
@@ -65,13 +127,15 @@ settings, the face option stays unavailable.
   after approval. Use a new session if an existing authorization is cached.
 - Test an unplugged camera, a failed match and a typed password. Check
   `journalctl -u gazed` and SELinux denials if the face path is unavailable.
-  Verify a fresh sudo prompt still uses the original factors and compare
-  SSH and shared PAM files with the prior deployment.
-- Run `ujust disable-gaze-polkit` before rolling back or removing Gaze.
+  With sudo integration disabled, verify a fresh sudo prompt uses the original
+  factors and compare SSH and shared PAM files with the prior deployment.
+- Run `ujust disable-gaze-sudo` (if enabled) and `ujust disable-gaze-polkit`
+  before rolling back or removing Gaze.
   This restores the original local service or removes the generated vendor
   copy. It refuses to discard manual edits. In that case review
-  `/etc/pam.d/polkit-1` and remove only the managed header and three auth
-  lines. Normal sudo is independent of this file.
+  the affected `/etc/pam.d/polkit-1` or `/etc/pam.d/sudo` and remove only
+  the managed header and three auth lines. Use the authenticated root
+  terminal if sudo recovery is needed.
 - To remove enrollment too, use `gaze remove-face default` before
   `sudo systemctl disable --now gazed.service`. Turn off Bitwarden system
   authentication in its desktop settings if desired.
