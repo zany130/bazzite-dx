@@ -49,7 +49,7 @@ COCKPIT_MEDIA_BROWSER_SHA256="1a9efc61bb841fc88147be04973c0920472b45090c278ef640
 # renovate: datasource=github-releases depName=realmcuser/cockpit-nspawn versioning=loose
 COCKPIT_NSPAWN_VERSION="v1.0.0-90"
 # SHA256 is NOT auto-updated by Renovate; update manually when COCKPIT_NSPAWN_VERSION changes.
-COCKPIT_NSPAWN_SHA256="1c230b1bec348a94fdb3b3910c932cacbd6a8efe7d44f39e4615cc27522bd149"
+COCKPIT_NSPAWN_SHA256="016e821ff671e94b219f8dda6bafd942ad8e20fd245813fafdd24afba8c11915"
 
 BUILD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
