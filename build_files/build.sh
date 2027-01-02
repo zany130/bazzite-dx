@@ -43,8 +43,8 @@ COCKPIT_BTRFS_MANAGER_VERSION="v1.0.1"
 COCKPIT_BTRFS_MANAGER_SHA256="d0794a6f2a7be39327fd452fbe5b125b399598032d5e6b96bdc2eaf063cf5031"
 
 # renovate: datasource=github-release-attachments depName=leuyim/cockpit-media-browser
-COCKPIT_MEDIA_BROWSER_VERSION="v2.3.2"
-COCKPIT_MEDIA_BROWSER_SHA256="856191844320b568afbe932b3157baec30b890753cf0ec8295c706ec87ed9db2"
+COCKPIT_MEDIA_BROWSER_VERSION="v2.3.3"
+COCKPIT_MEDIA_BROWSER_SHA256="e0c519cc30abb82d21c8a3b7d99ce0aec3e9e8ae7351af23771929344f87e7ad"
 
 # renovate: datasource=github-releases depName=realmcuser/cockpit-nspawn versioning=loose
 COCKPIT_NSPAWN_VERSION="v1.0.0-90"
